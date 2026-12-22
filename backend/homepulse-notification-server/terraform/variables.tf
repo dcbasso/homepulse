@@ -92,11 +92,11 @@ variable "ddns_ttl" {
 variable "ddns_interval_minutes" {
   type        = number
   default     = 30
-  description = "Default for how often the client checks its public IP for DDNS, used until a household picks its own interval on the DDNS screen. One of 5, 10, 15, 20, 25, 30, 40, 50, 60, 90, 120, 180."
+  description = "Default for how often the client checks its public IP for DDNS, used until a household picks its own interval on the DDNS screen. One of 5, 10, 15, 20, 25, 30, 40, 50, 60, 90, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660, 720."
 
   validation {
-    condition     = contains([5, 10, 15, 20, 25, 30, 40, 50, 60, 90, 120, 180], var.ddns_interval_minutes)
-    error_message = "ddns_interval_minutes must be one of 5, 10, 15, 20, 25, 30, 40, 50, 60, 90, 120, 180."
+    condition     = contains([5, 10, 15, 20, 25, 30, 40, 50, 60, 90, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660, 720], var.ddns_interval_minutes)
+    error_message = "ddns_interval_minutes must be one of 5, 10, 15, 20, 25, 30, 40, 50, 60, 90, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660, 720."
   }
 }
 

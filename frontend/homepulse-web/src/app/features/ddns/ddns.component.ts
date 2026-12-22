@@ -28,6 +28,15 @@ const HTTP_BAD_REQUEST = 400;
 /** How long snack-bar messages stay visible, in milliseconds. */
 const SNACKBAR_DURATION_MS = 4000;
 
+/** Minutes in one hour; intervals that are whole hours are shown in hours. */
+const MINUTES_PER_HOUR = 60;
+
+/** Translation key and parameters that describe one check interval. */
+interface IntervalLabel {
+  key: string;
+  params: Record<string, number>;
+}
+
 /**
  * Formats a Firestore Timestamp as "dd/MM/yyyy HH:mm", like the other history screens.
  *
@@ -149,12 +158,14 @@ function formatTimestamp(ts: Timestamp): string {
                     (selectionChange)="setInterval($event.value)"
                   >
                     @for (minutes of s.allowed_interval_minutes; track minutes) {
-                      <mat-option [value]="minutes">{{ 'DDNS.INTERVAL_OPTION' | translate: { minutes } }}</mat-option>
+                      @let option = intervalLabel(minutes);
+                      <mat-option [value]="minutes">{{ option.key | translate: option.params }}</mat-option>
                     }
                   </mat-select>
                 </mat-form-field>
               } @else {
-                <p>{{ 'DDNS.INTERVAL_OPTION' | translate: { minutes: s.interval_minutes } }}</p>
+                @let current = intervalLabel(s.interval_minutes);
+                <p>{{ current.key | translate: current.params }}</p>
               }
             </mat-card-content>
           </mat-card>
@@ -164,7 +175,8 @@ function formatTimestamp(ts: Timestamp): string {
               <mat-card-title>{{ 'DDNS.CLIENT_SETUP' | translate }}</mat-card-title>
             </mat-card-header>
             <mat-card-content>
-              <p class="muted">{{ 'DDNS.CLIENT_SETUP_HINT' | translate: { minutes: s.interval_minutes } }}</p>
+              @let every = intervalLabel(s.interval_minutes);
+              <p class="muted">{{ 'DDNS.CLIENT_SETUP_HINT' | translate: { interval: (every.key | translate: every.params) } }}</p>
               <pre class="snippet">{{ clientSnippet }}</pre>
             </mat-card-content>
           </mat-card>
@@ -361,6 +373,23 @@ export class DdnsComponent {
   /** Points the hostname at the public IP of the device this browser runs on. */
   pointToThisDevice(): void {
     this.run(() => this.dataService.pointToThisDevice(), 'DDNS.POINT_HERE_SUCCESS');
+  }
+
+  /**
+   * Describes a check interval in the largest whole unit: hours when it is a
+   * whole number of hours, minutes otherwise.
+   *
+   * @param minutes - Interval in minutes.
+   * @returns Translation key and parameters for the interval's label.
+   */
+  intervalLabel(minutes: number): IntervalLabel {
+    if (minutes === MINUTES_PER_HOUR) {
+      return { key: 'DDNS.INTERVAL_OPTION_ONE_HOUR', params: {} };
+    }
+    if (minutes % MINUTES_PER_HOUR === 0) {
+      return { key: 'DDNS.INTERVAL_OPTION_HOURS', params: { hours: minutes / MINUTES_PER_HOUR } };
+    }
+    return { key: 'DDNS.INTERVAL_OPTION', params: { minutes } };
   }
 
   /**

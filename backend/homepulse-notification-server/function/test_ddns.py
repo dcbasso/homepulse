@@ -121,7 +121,12 @@ def test_ip_family_is_enforced():
         ddns.validate_ip("not-an-ip", 6)
 
 
-@pytest.mark.parametrize("value", [7, 0, "30", 30.0, True, None])
+@pytest.mark.parametrize("value", [5, 180, 240, 720])
+def test_valid_intervals_up_to_twelve_hours_are_accepted(value):
+    assert ddns.validate_interval_minutes(value) == value
+
+
+@pytest.mark.parametrize("value", [7, 0, 750, 1440, "30", 30.0, True, None])
 def test_invalid_intervals_are_rejected(value):
     with pytest.raises(ddns.DdnsValidationError):
         ddns.validate_interval_minutes(value)

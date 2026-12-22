@@ -46,7 +46,7 @@ RECORD_TYPE_IPV6 = "AAAA"
 
 # Check intervals a household may choose on the DDNS screen; the deploy-time
 # DDNS_INTERVAL_MINUTES (default 30) applies until it picks one.
-ALLOWED_INTERVAL_MINUTES: tuple[int, ...] = (5, 10, 15, 20, 25, 30, 40, 50, 60, 90, 120, 180)
+ALLOWED_INTERVAL_MINUTES: tuple[int, ...] = (5, 10, 15, 20, 25, 30, 40, 50, 60, 90, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660, 720)
 DEFAULT_INTERVAL_MINUTES = 30
 DEFAULT_TTL = 300
 MIN_TTL = 60
