@@ -44,9 +44,10 @@ _ACTIVE_PROVIDERS = {PROVIDER_CLOUDFLARE, PROVIDER_GCP}
 RECORD_TYPE_IPV4 = "A"
 RECORD_TYPE_IPV6 = "AAAA"
 
-ALLOWED_INTERVAL_MINUTES: tuple[int, ...] = (5, 10, 20, 30, 60, 120, 180)
-DEFAULT_INTERVAL_MINUTES = 30
-DEFAULT_TTL = 300
+# Check interval sent to clients 0.2.0/0.2.1, which run their own IP lookup
+# loop. Clients 0.2.2+ reuse the heartbeat's once-a-minute lookup and ignore it.
+LEGACY_CLIENT_INTERVAL_MINUTES = 5
+DEFAULT_TTL = 60
 MIN_TTL = 60
 MAX_TTL = 86400
 HTTP_TIMEOUT_SECONDS = 15
@@ -112,7 +113,6 @@ class DdnsSettings:
         provider: "none", "cloudflare" or "gcp".
         base_domain: Apex domain under which household hostnames live.
         ttl: DNS record TTL in seconds, clamped to [MIN_TTL, MAX_TTL].
-        interval_minutes: Check interval the client is told to use.
         reserved_subdomains: Labels households may not claim.
         cloudflare_zone_id: Cloudflare zone ID (provider "cloudflare").
         cloudflare_api_token: Cloudflare token with DNS edit rights; never logged or returned.
@@ -123,7 +123,6 @@ class DdnsSettings:
     provider: str = PROVIDER_NONE
     base_domain: str = ""
     ttl: int = DEFAULT_TTL
-    interval_minutes: int = DEFAULT_INTERVAL_MINUTES
     reserved_subdomains: tuple[str, ...] = DEFAULT_RESERVED_SUBDOMAINS
     cloudflare_zone_id: str = ""
     cloudflare_api_token: str = ""
@@ -151,7 +150,6 @@ def load_settings(env: Mapping[str, str] | None = None) -> DdnsSettings:
         provider=env.get("DDNS_PROVIDER", PROVIDER_NONE).strip().lower(),
         base_domain=env.get("DDNS_BASE_DOMAIN", "").strip().lower().strip("."),
         ttl=_clamp_ttl(env.get("DDNS_TTL")),
-        interval_minutes=normalize_interval_minutes(env.get("DDNS_INTERVAL_MINUTES")),
         reserved_subdomains=tuple(dict.fromkeys([*DEFAULT_RESERVED_SUBDOMAINS, *filter(None, extra_reserved)])),
         cloudflare_zone_id=env.get("CLOUDFLARE_ZONE_ID", "").strip(),
         cloudflare_api_token=env.get("CLOUDFLARE_API_TOKEN", "").strip(),
@@ -173,22 +171,6 @@ def _clamp_ttl(value: Any) -> int:
         return max(MIN_TTL, min(MAX_TTL, int(value)))
     except (TypeError, ValueError):
         return DEFAULT_TTL
-
-
-def normalize_interval_minutes(value: Any) -> int:
-    """Normalizes a configured interval to one of ALLOWED_INTERVAL_MINUTES.
-
-    Args:
-        value: Raw interval value.
-
-    Returns:
-        The interval if allowed, else DEFAULT_INTERVAL_MINUTES.
-    """
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError):
-        return DEFAULT_INTERVAL_MINUTES
-    return parsed if parsed in ALLOWED_INTERVAL_MINUTES else DEFAULT_INTERVAL_MINUTES
 
 
 class DnsProvider(ABC):
@@ -495,7 +477,7 @@ def get_status(db: Any, household_id: str, settings: DdnsSettings) -> dict[str, 
     """Builds the non-sensitive DDNS status of a household.
 
     Never includes provider credentials. Also serves as the client's remote
-    configuration (`enabled`, `interval_minutes`, known IPs).
+    configuration (`enabled`, hostname, known IPs).
 
     Args:
         db: Firestore client.
@@ -510,7 +492,7 @@ def get_status(db: Any, household_id: str, settings: DdnsSettings) -> dict[str, 
     return {
         "enabled": settings.active,
         "base_domain": settings.base_domain,
-        "interval_minutes": settings.interval_minutes,
+        "interval_minutes": LEGACY_CLIENT_INTERVAL_MINUTES,
         "subdomain": record.get("subdomain", ""),
         "fqdn": record.get("fqdn", ""),
         "ipv4": record.get("ipv4"),
@@ -675,7 +657,7 @@ def sync_household_record(
         "ok": True,
         "status": status,
         "enabled": settings.active,
-        "interval_minutes": settings.interval_minutes,
+        "interval_minutes": LEGACY_CLIENT_INTERVAL_MINUTES,
         "subdomain": target_subdomain,
         "fqdn": target_fqdn,
         "ipv4": effective_v4,

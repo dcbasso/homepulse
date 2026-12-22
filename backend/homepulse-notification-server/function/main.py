@@ -1741,7 +1741,7 @@ def update_ddns(request) -> tuple:
     ID token (SPA); see `_authenticate_ddns_caller`.
 
     - GET: non-sensitive status, also used by the client as its remote
-      configuration (`enabled`, `interval_minutes`, last known IPs).
+      configuration (`enabled`, hostname, last known IPs).
     - POST `{"action": "update", "ipv4"?, "ipv6"?, "use_caller_ip"?, "subdomain"?}`:
       validates and syncs the A/AAAA records, writing only on change.
     - POST `{"action": "release"}` (owner/admin only): deletes the hostname.

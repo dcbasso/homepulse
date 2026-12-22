@@ -5,14 +5,14 @@ use std::str::FromStr;
 use std::time::Duration;
 use tracing::warn;
 
-/// First third-party IPv4 lookup fallback (Cloudflare icanhazip).
+/// Primary IPv4 lookup provider (Cloudflare icanhazip).
 const ICANHAZIP_IPV4_URL: &str = "https://ipv4.icanhazip.com";
-/// Second third-party IPv4 lookup fallback (ipify).
+/// Secondary IPv4 lookup provider (ipify).
 const IPIFY_IPV4_URL: &str = "https://api.ipify.org";
 
-/// First third-party IPv6 lookup fallback (Cloudflare icanhazip).
+/// Primary IPv6 lookup provider (Cloudflare icanhazip).
 const ICANHAZIP_IPV6_URL: &str = "https://ipv6.icanhazip.com";
-/// Second third-party IPv6 lookup fallback (ipify dual-stack).
+/// Secondary IPv6 lookup provider (ipify dual-stack).
 const IPIFY_IPV6_URL: &str = "https://api64.ipify.org";
 
 /// HTTP timeout in seconds for each public IP lookup attempt.
@@ -35,15 +35,16 @@ enum IpResponseFormat {
 }
 
 /// Fetches the caller's public IPv4 address using a 3-provider fallback chain
-/// with per-provider retries: own GCP `whoami` -> Cloudflare `icanhazip` -> `ipify`.
+/// with per-provider retries: Cloudflare `icanhazip` -> `ipify` -> own GCP `whoami`.
 ///
-/// The household's own endpoint is tried first so the IP is only disclosed
-/// to third parties when it is unavailable. Each lookup forces an IPv4
-/// socket (like `curl -4`), since the endpoints are dual-stack and the
-/// returned family depends on the socket, not the URL.
+/// The free third-party providers are tried first so the platform's own
+/// `whoami` Cloud Function, which is billed per invocation, is only called
+/// when both are unavailable (ADR 0012). Each lookup forces an IPv4 socket
+/// (like `curl -4`), since the endpoints are dual-stack and the returned
+/// family depends on the socket, not the URL.
 ///
 /// # Arguments
-/// * `whoami_url` - Own GCP `whoami` endpoint URL, tried first.
+/// * `whoami_url` - Own GCP `whoami` endpoint URL, the last-resort fallback.
 /// * `retries_per_provider` - Number of retry attempts per provider (minimum 1).
 ///
 /// # Errors
@@ -53,9 +54,9 @@ pub async fn fetch_external_ipv4_with_fallbacks(
     retries_per_provider: u32,
 ) -> Result<String> {
     let providers = [
-        (whoami_url, IpResponseFormat::WhoamiJson),
         (ICANHAZIP_IPV4_URL, IpResponseFormat::PlainText),
         (IPIFY_IPV4_URL, IpResponseFormat::PlainText),
+        (whoami_url, IpResponseFormat::WhoamiJson),
     ];
     fetch_with_fallback_chain(
         &providers,
@@ -66,12 +67,12 @@ pub async fn fetch_external_ipv4_with_fallbacks(
 }
 
 /// Fetches the caller's public IPv6 address using a 3-provider fallback chain
-/// with per-provider retries: own GCP `whoami` -> Cloudflare `icanhazip` -> `ipify`.
+/// with per-provider retries: Cloudflare `icanhazip` -> `ipify` -> own GCP `whoami`.
 ///
 /// See [`fetch_external_ipv4_with_fallbacks`]; this variant forces an IPv6 socket.
 ///
 /// # Arguments
-/// * `whoami_url` - Own GCP `whoami` endpoint URL, tried first.
+/// * `whoami_url` - Own GCP `whoami` endpoint URL, the last-resort fallback.
 /// * `retries_per_provider` - Number of retry attempts per provider (minimum 1).
 ///
 /// # Errors
@@ -81,9 +82,9 @@ pub async fn fetch_external_ipv6_with_fallbacks(
     retries_per_provider: u32,
 ) -> Result<String> {
     let providers = [
-        (whoami_url, IpResponseFormat::WhoamiJson),
         (ICANHAZIP_IPV6_URL, IpResponseFormat::PlainText),
         (IPIFY_IPV6_URL, IpResponseFormat::PlainText),
+        (whoami_url, IpResponseFormat::WhoamiJson),
     ];
     fetch_with_fallback_chain(
         &providers,

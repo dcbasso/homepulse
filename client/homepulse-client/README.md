@@ -49,13 +49,16 @@ the hostname in the web app's **DDNS** screen, then add to `config.json`:
 ```
 
 The client authenticates with the same `ingest.api_key`; there is no extra
-credential. The check interval comes from the server. Optional fields:
-`default_interval_minutes` (used until the server answers, default 30) and
-`ip_retries` (attempts per IP lookup provider, default 2).
+credential. DDNS has no interval of its own: it reuses the public IPs the
+heartbeat resolves every `heartbeat.interval_minutes` (1 minute by default)
+and calls the server only when an address changes, so the hostname follows
+an IP change within about 2 minutes (1 minute to notice, plus the record's
+60-second TTL). The enabled flag and hostname are re-read from the server
+every hour.
 
-Public IPs are looked up through `whoami` first, falling back to Cloudflare
-(`icanhazip.com`) and then `ipify.org` only if it fails — for heartbeats and
-speedtests too.
+Public IPs are looked up through Cloudflare (`icanhazip.com`) first, then
+`ipify.org`, and only if both fail through the platform's own `whoami`
+(billed per call) — for heartbeats and speedtests too.
 
 ## 4. Install the systemd service
 

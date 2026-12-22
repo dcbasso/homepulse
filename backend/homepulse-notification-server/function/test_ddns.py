@@ -88,7 +88,6 @@ def test_settings_parse_env_and_clamp_values():
     assert settings.active
     assert settings.base_domain == "example.com"
     assert settings.ttl == ddns.MIN_TTL
-    assert settings.interval_minutes == ddns.DEFAULT_INTERVAL_MINUTES
     assert {"family", "office", "www"} <= set(settings.reserved_subdomains)
     assert settings.cloudflare_proxied is True
 
@@ -119,6 +118,16 @@ def test_ip_family_is_enforced():
         ddns.validate_ip("2001:db8::1", 4)
     with pytest.raises(ddns.DdnsValidationError):
         ddns.validate_ip("not-an-ip", 6)
+
+
+def test_status_and_sync_tell_legacy_clients_a_fixed_interval():
+    db, provider = FakeDb(_store()), FakeDnsProvider()
+    assert ddns.get_status(db, "h1", SETTINGS)["interval_minutes"] == ddns.LEGACY_CLIENT_INTERVAL_MINUTES
+
+    result = _sync(db, provider, subdomain="myhome", ipv4="203.0.113.1")
+
+    assert result["interval_minutes"] == ddns.LEGACY_CLIENT_INTERVAL_MINUTES
+    assert "interval_minutes" not in db.store["households/h1/ddns/current"]
 
 
 # --- sync and release --------------------------------------------------------
@@ -334,3 +343,7 @@ def test_non_object_json_body_does_not_crash():
     assert status == 403
     assert "error" in body
 
+
+def test_set_interval_action_is_no_longer_accepted(endpoint):
+    _, status, _ = main.update_ddns(FakeRequest(body={"household_id": "h1", "action": "set_interval", "interval_minutes": 5}))
+    assert status == 400

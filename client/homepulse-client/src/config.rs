@@ -21,29 +21,14 @@ pub struct Config {
 ///
 /// The client authenticates with the household's ingest API key
 /// ([`IngestConfig::api_key`]); no separate DDNS credential exists. The
-/// effective check interval and the enabled flag are controlled by the
-/// server; `default_interval_minutes` only applies until the first
-/// successful fetch of the remote configuration.
+/// enabled flag and the hostname are controlled by the server. The public
+/// IPs come from the heartbeat loop, which resolves them every
+/// [`HeartbeatConfig::interval_minutes`], so DDNS has no interval of its own.
 #[derive(Debug, Deserialize, Clone)]
 pub struct DdnsConfig {
     pub enabled: bool,
     /// URL of the `update-ddns` Cloud Function.
     pub update_url: String,
-    #[serde(default = "default_ddns_interval_minutes")]
-    pub default_interval_minutes: u64,
-    /// Attempts per IP lookup provider before falling back to the next one.
-    #[serde(default = "default_ip_retries")]
-    pub ip_retries: u32,
-}
-
-/// Default DDNS check interval in minutes, used before the remote config is fetched.
-fn default_ddns_interval_minutes() -> u64 {
-    30
-}
-
-/// Default number of attempts per IP lookup provider in the DDNS loop.
-fn default_ip_retries() -> u32 {
-    2
 }
 
 /// Settings for the liveness heartbeat loop.

@@ -28,6 +28,20 @@ const HTTP_BAD_REQUEST = 400;
 const SNACKBAR_DURATION_MS = 4000;
 
 /**
+ * Update time promised to users after an IP change, in minutes. The client
+ * actually notices a change within 1 minute (it follows the heartbeat) and
+ * records use a 60-second TTL; the promise leaves room for network hiccups.
+ */
+const DDNS_UPDATE_PROMISE_MINUTES = 5;
+
+/**
+ * How often the client re-reads its DDNS configuration, in minutes (the
+ * client's REMOTE_CONFIG_REFRESH_MINUTES). A newly saved hostname reaches the
+ * client within this time.
+ */
+const CLIENT_CONFIG_REFRESH_MINUTES = 60;
+
+/**
  * Formats a Firestore Timestamp as "dd/MM/yyyy HH:mm", like the other history screens.
  *
  * @param ts - Timestamp to format.
@@ -91,6 +105,7 @@ function formatTimestamp(ts: Timestamp): string {
                   <dt>IPv4</dt><dd>{{ s.ipv4 || '—' }}</dd>
                   <dt>IPv6</dt><dd>{{ s.ipv6 || '—' }}</dd>
                 </dl>
+                <p class="muted small">{{ 'DDNS.UPDATE_PROMISE' | translate: { minutes: updatePromiseMinutes } }}</p>
               } @else {
                 <p class="muted">{{ 'DDNS.NO_HOSTNAME' | translate }}</p>
               }
@@ -111,7 +126,7 @@ function formatTimestamp(ts: Timestamp): string {
                   </button>
                 </form>
                 @if (!s.fqdn) {
-                  <p class="muted small">{{ 'DDNS.FIRST_SAVE_HINT' | translate }}</p>
+                  <p class="muted small">{{ 'DDNS.FIRST_SAVE_HINT' | translate: { minutes: configRefreshMinutes } }}</p>
                 }
 
                 @if (s.fqdn) {
@@ -137,7 +152,7 @@ function formatTimestamp(ts: Timestamp): string {
               <mat-card-title>{{ 'DDNS.CLIENT_SETUP' | translate }}</mat-card-title>
             </mat-card-header>
             <mat-card-content>
-              <p class="muted">{{ 'DDNS.CLIENT_SETUP_HINT' | translate: { minutes: s.interval_minutes } }}</p>
+              <p class="muted">{{ 'DDNS.CLIENT_SETUP_HINT' | translate: { minutes: updatePromiseMinutes } }}</p>
               <pre class="snippet">{{ clientSnippet }}</pre>
             </mat-card-content>
           </mat-card>
@@ -299,6 +314,12 @@ export class DdnsComponent {
   readonly history = toSignal(this.dataService.history(), { initialValue: [] as DdnsHistoryEntry[] });
 
   /** `ddns` section to add to the client's config.json. */
+  /** Update time promised after an IP change, shown in the hints. */
+  readonly updatePromiseMinutes = DDNS_UPDATE_PROMISE_MINUTES;
+
+  /** How soon a newly saved hostname reaches the client, shown in the first-save hint. */
+  readonly configRefreshMinutes = CLIENT_CONFIG_REFRESH_MINUTES;
+
   readonly clientSnippet = JSON.stringify(
     { ddns: { enabled: true, update_url: environment.ddnsFunctionUrl } },
     null,
