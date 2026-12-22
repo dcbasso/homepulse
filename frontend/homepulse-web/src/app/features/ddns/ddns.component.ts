@@ -8,6 +8,7 @@ import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
+import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { NavbarComponent } from '../../shared/navbar/navbar.component';
@@ -55,6 +56,7 @@ function formatTimestamp(ts: Timestamp): string {
     MatFormFieldModule,
     MatIconModule,
     MatInputModule,
+    MatSelectModule,
     NavbarComponent,
     TranslatePipe,
   ],
@@ -128,6 +130,31 @@ function formatTimestamp(ts: Timestamp): string {
                 }
               } @else {
                 <p class="muted small">{{ 'DDNS.READ_ONLY_HINT' | translate }}</p>
+              }
+            </mat-card-content>
+          </mat-card>
+
+          <mat-card class="ddns-card">
+            <mat-card-header>
+              <mat-card-title>{{ 'DDNS.INTERVAL_TITLE' | translate }}</mat-card-title>
+            </mat-card-header>
+            <mat-card-content>
+              <p class="muted">{{ 'DDNS.INTERVAL_HINT' | translate }}</p>
+              @if (s.can_manage) {
+                <mat-form-field appearance="outline" class="interval-field">
+                  <mat-label>{{ 'DDNS.INTERVAL_LABEL' | translate }}</mat-label>
+                  <mat-select
+                    [value]="s.interval_minutes"
+                    [disabled]="busy()"
+                    (selectionChange)="setInterval($event.value)"
+                  >
+                    @for (minutes of s.allowed_interval_minutes; track minutes) {
+                      <mat-option [value]="minutes">{{ 'DDNS.INTERVAL_OPTION' | translate: { minutes } }}</mat-option>
+                    }
+                  </mat-select>
+                </mat-form-field>
+              } @else {
+                <p>{{ 'DDNS.INTERVAL_OPTION' | translate: { minutes: s.interval_minutes } }}</p>
               }
             </mat-card-content>
           </mat-card>
@@ -237,6 +264,10 @@ function formatTimestamp(ts: Timestamp): string {
       flex: 1 1 260px;
     }
 
+    .interval-field {
+      width: 220px;
+    }
+
     .actions {
       display: flex;
       gap: 0.75rem;
@@ -330,6 +361,15 @@ export class DdnsComponent {
   /** Points the hostname at the public IP of the device this browser runs on. */
   pointToThisDevice(): void {
     this.run(() => this.dataService.pointToThisDevice(), 'DDNS.POINT_HERE_SUCCESS');
+  }
+
+  /**
+   * Saves the IP check interval chosen in the select.
+   *
+   * @param intervalMinutes - Interval chosen, in minutes.
+   */
+  setInterval(intervalMinutes: number): void {
+    this.run(() => this.dataService.setInterval(intervalMinutes), 'DDNS.INTERVAL_SUCCESS');
   }
 
   /**

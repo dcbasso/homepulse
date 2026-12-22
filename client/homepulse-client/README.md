@@ -49,13 +49,15 @@ the hostname in the web app's **DDNS** screen, then add to `config.json`:
 ```
 
 The client authenticates with the same `ingest.api_key`; there is no extra
-credential. The check interval comes from the server. Optional fields:
-`default_interval_minutes` (used until the server answers, default 30) and
-`ip_retries` (attempts per IP lookup provider, default 2).
+credential. The check interval is set per household in the web app's DDNS
+screen (default 30 minutes); the client re-reads it from the server every
+hour. Optional fields: `default_interval_minutes` (used until the server
+answers, default 30) and `ip_retries` (attempts per IP lookup provider,
+default 2).
 
-Public IPs are looked up through `whoami` first, falling back to Cloudflare
-(`icanhazip.com`) and then `ipify.org` only if it fails — for heartbeats and
-speedtests too.
+Public IPs are looked up through Cloudflare (`icanhazip.com`) first, then
+`ipify.org`, and only if both fail through the platform's own `whoami`
+(billed per call) — for heartbeats and speedtests too.
 
 ## 4. Install the systemd service
 

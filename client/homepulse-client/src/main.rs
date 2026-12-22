@@ -50,7 +50,7 @@ async fn main() -> Result<()> {
 /// Runs the liveness heartbeat loop forever, ticking every
 /// `cfg.heartbeat.interval_minutes` minutes.
 ///
-/// Each tick resolves the public IP via the `whoami` endpoint and posts a
+/// Each tick resolves the public IPs (see [`resolve_external_ips`]) and posts a
 /// heartbeat to the Ingest API, authenticated with the household's API key.
 /// Any failure is logged and the loop continues to the next tick rather than
 /// aborting the process.
@@ -92,12 +92,12 @@ async fn run_heartbeat_once(cfg: &Config) -> Result<()> {
 }
 
 /// Resolves the caller's public IPv4 and IPv6 addresses, forcing a different
-/// socket family each time, through the fallback chain own `whoami` ->
-/// Cloudflare `icanhazip` -> `ipify`. Logs an error per family that fails on
+/// socket family each time, through the fallback chain Cloudflare
+/// `icanhazip` -> `ipify` -> own `whoami`. Logs an error per family that fails on
 /// every provider instead of silently falling back to a placeholder.
 ///
 /// # Arguments
-/// * `whoami_url` - Dual-stack `whoami` endpoint URL, tried first.
+/// * `whoami_url` - Dual-stack `whoami` endpoint URL, the last-resort fallback.
 async fn resolve_external_ips(whoami_url: &str) -> (Option<String>, Option<String>) {
     let v4 = match whoami::fetch_external_ipv4_with_fallbacks(whoami_url, IP_LOOKUP_ATTEMPTS_PER_PROVIDER).await {
         Ok(ip) => Some(ip),

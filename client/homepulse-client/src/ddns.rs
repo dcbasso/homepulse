@@ -4,6 +4,7 @@ use anyhow::{bail, Context, Result};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
+use tokio::time::Instant;
 use tracing::{error, info, warn};
 
 /// Seconds per minute, to convert server-enforced intervals to [`Duration`]s.
@@ -15,8 +16,14 @@ const MIN_INTERVAL_MINUTES: u64 = 5;
 /// HTTP timeout in seconds for calls to the `update-ddns` function.
 const DDNS_HTTP_TIMEOUT_SECONDS: u64 = 20;
 
-/// Number of check cycles between refreshes of the remote configuration.
-const REMOTE_CONFIG_REFRESH_CYCLES: u32 = 4;
+/// How often the remote configuration (enabled flag, hostname, interval) is
+/// re-read, independently of the check interval, so changes made in the web
+/// app reach the client within this time.
+const REMOTE_CONFIG_REFRESH_INTERVAL: Duration =
+    Duration::from_secs(REMOTE_CONFIG_REFRESH_MINUTES * SECONDS_PER_MINUTE);
+
+/// Minutes between remote configuration refreshes (see [`REMOTE_CONFIG_REFRESH_INTERVAL`]).
+const REMOTE_CONFIG_REFRESH_MINUTES: u64 = 60;
 
 /// Remote DDNS status returned by `GET` and `POST /update-ddns`.
 ///
@@ -153,35 +160,80 @@ pub async fn run_ddns_loop(cfg: Config) {
     };
 
     let api_key = cfg.ingest.api_key.as_str();
+    let whoami_url = cfg.heartbeat.whoami_url.as_str();
     let mut state = DdnsState::new(ddns_cfg.default_interval_minutes);
     refresh_remote_config(&client, &ddns_cfg, api_key, &mut state).await;
 
-    let mut cycle: u32 = 0;
+    let mut next_refresh = Instant::now() + REMOTE_CONFIG_REFRESH_INTERVAL;
+    let mut last_check: Option<Instant> = None;
     loop {
-        if cycle > 0 && cycle.is_multiple_of(REMOTE_CONFIG_REFRESH_CYCLES) {
+        let now = Instant::now();
+        if now >= next_refresh {
             refresh_remote_config(&client, &ddns_cfg, api_key, &mut state).await;
+            next_refresh = now + REMOTE_CONFIG_REFRESH_INTERVAL;
         }
-        cycle = cycle.wrapping_add(1);
-
-        if !state.remote_enabled {
-            info!("DDNS is not enabled for this household on the server; waiting.");
-        } else if !state.has_hostname {
-            info!("No DDNS hostname chosen yet; pick one in the web app's DDNS screen.");
-        } else {
-            run_ddns_once(
-                &client,
-                &ddns_cfg,
-                api_key,
-                &cfg.heartbeat.whoami_url,
-                &mut state,
-            )
-            .await;
+        if is_check_due(last_check, state.interval_minutes, now) {
+            run_ddns_cycle(&client, &ddns_cfg, api_key, whoami_url, &mut state).await;
+            last_check = Some(now);
         }
+        let wake_at = next_wake(last_check.unwrap_or(now), state.interval_minutes, next_refresh);
+        tokio::time::sleep_until(wake_at).await;
+    }
+}
 
-        tokio::time::sleep(Duration::from_secs(
-            state.interval_minutes * SECONDS_PER_MINUTE,
-        ))
-        .await;
+/// Returns `true` when an IP check is due: never checked yet, or
+/// `interval_minutes` have elapsed since the last check.
+///
+/// # Arguments
+/// * `last_check` - When the last check ran, if any.
+/// * `interval_minutes` - Current check interval from the server.
+/// * `now` - Current instant.
+fn is_check_due(last_check: Option<Instant>, interval_minutes: u64, now: Instant) -> bool {
+    last_check.is_none_or(|checked_at| now >= checked_at + interval_duration(interval_minutes))
+}
+
+/// Returns when the loop must wake next: the earlier of the next IP check and
+/// the next remote configuration refresh, so a shorter interval chosen in the
+/// web app takes effect within [`REMOTE_CONFIG_REFRESH_INTERVAL`].
+///
+/// # Arguments
+/// * `last_check` - When the last check ran.
+/// * `interval_minutes` - Current check interval from the server.
+/// * `next_refresh` - When the remote configuration is re-read next.
+fn next_wake(last_check: Instant, interval_minutes: u64, next_refresh: Instant) -> Instant {
+    (last_check + interval_duration(interval_minutes)).min(next_refresh)
+}
+
+/// Converts a check interval in minutes to a [`Duration`].
+///
+/// # Arguments
+/// * `interval_minutes` - Interval in minutes.
+fn interval_duration(interval_minutes: u64) -> Duration {
+    Duration::from_secs(interval_minutes * SECONDS_PER_MINUTE)
+}
+
+/// Runs one loop cycle: checks the IPs if the server allows it and a hostname
+/// exists, otherwise logs why the check is skipped.
+///
+/// # Arguments
+/// * `client` - Shared HTTP client.
+/// * `ddns_cfg` - DDNS settings.
+/// * `api_key` - Household ingest API key.
+/// * `whoami_url` - Own `whoami` endpoint, last in the IP lookup chain.
+/// * `state` - Loop state, updated with the server's answer.
+async fn run_ddns_cycle(
+    client: &reqwest::Client,
+    ddns_cfg: &DdnsConfig,
+    api_key: &str,
+    whoami_url: &str,
+    state: &mut DdnsState,
+) {
+    if !state.remote_enabled {
+        info!("DDNS is not enabled for this household on the server; waiting.");
+    } else if !state.has_hostname {
+        info!("No DDNS hostname chosen yet; pick one in the web app's DDNS screen.");
+    } else {
+        run_ddns_once(client, ddns_cfg, api_key, whoami_url, state).await;
     }
 }
 
@@ -220,7 +272,7 @@ async fn refresh_remote_config(
 /// * `client` - Shared HTTP client.
 /// * `ddns_cfg` - DDNS settings.
 /// * `api_key` - Household ingest API key.
-/// * `whoami_url` - Own `whoami` endpoint, first in the IP lookup chain.
+/// * `whoami_url` - Own `whoami` endpoint, last in the IP lookup chain.
 /// * `state` - Loop state, updated with the server's answer.
 async fn run_ddns_once(
     client: &reqwest::Client,
@@ -341,6 +393,22 @@ mod tests {
             ipv6: ipv6.map(str::to_string),
             status: Some("updated".to_string()),
         }
+    }
+
+    #[test]
+    fn first_check_is_due_immediately_then_after_the_interval() {
+        let start = Instant::now();
+        assert!(is_check_due(None, 30, start));
+        assert!(!is_check_due(Some(start), 30, start + interval_duration(29)));
+        assert!(is_check_due(Some(start), 30, start + interval_duration(30)));
+    }
+
+    #[test]
+    fn wakes_for_the_config_refresh_before_a_long_interval_ends() {
+        let start = Instant::now();
+        let next_refresh = start + REMOTE_CONFIG_REFRESH_INTERVAL;
+        assert_eq!(next_wake(start, 180, next_refresh), next_refresh);
+        assert_eq!(next_wake(start, 5, next_refresh), start + interval_duration(5));
     }
 
     #[test]

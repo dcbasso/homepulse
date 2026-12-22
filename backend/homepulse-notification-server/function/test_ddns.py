@@ -121,6 +121,43 @@ def test_ip_family_is_enforced():
         ddns.validate_ip("not-an-ip", 6)
 
 
+@pytest.mark.parametrize("value", [7, 0, "30", 30.0, True, None])
+def test_invalid_intervals_are_rejected(value):
+    with pytest.raises(ddns.DdnsValidationError):
+        ddns.validate_interval_minutes(value)
+
+
+def test_status_uses_default_interval_until_household_chooses_one():
+    db = FakeDb(_store())
+    assert ddns.get_status(db, "h1", SETTINGS)["interval_minutes"] == ddns.DEFAULT_INTERVAL_MINUTES
+
+    ddns.set_interval_minutes(db, "h1", 15)
+
+    status = ddns.get_status(db, "h1", SETTINGS)
+    assert status["interval_minutes"] == 15
+    assert status["allowed_interval_minutes"] == list(ddns.ALLOWED_INTERVAL_MINUTES)
+
+
+def test_sync_keeps_chosen_interval_and_reports_it():
+    db, provider = FakeDb(_store()), FakeDnsProvider()
+    ddns.set_interval_minutes(db, "h1", 90)
+
+    result = _sync(db, provider, subdomain="myhome", ipv4="203.0.113.1")
+
+    assert result["interval_minutes"] == 90
+    assert db.store["households/h1/ddns/current"]["interval_minutes"] == 90
+
+
+def test_release_resets_interval_to_default():
+    db, provider = FakeDb(_store()), FakeDnsProvider()
+    ddns.set_interval_minutes(db, "h1", 5)
+    _sync(db, provider, subdomain="myhome", ipv4="203.0.113.1")
+
+    ddns.release_household_ddns(db, provider, "h1")
+
+    assert ddns.get_status(db, "h1", SETTINGS)["interval_minutes"] == ddns.DEFAULT_INTERVAL_MINUTES
+
+
 # --- sync and release --------------------------------------------------------
 
 def test_first_sync_creates_records_and_reservation():
@@ -334,3 +371,25 @@ def test_non_object_json_body_does_not_crash():
     assert status == 403
     assert "error" in body
 
+
+def test_owner_sets_interval(endpoint):
+    db, _, _ = endpoint
+    body, status, _ = main.update_ddns(FakeRequest(body={"household_id": "h1", "action": "set_interval", "interval_minutes": 120}))
+    assert (body, status) == ({"ok": True, "interval_minutes": 120}, 200)
+    assert db.store["households/h1/ddns/current"]["interval_minutes"] == 120
+
+
+def test_invalid_interval_returns_400(endpoint):
+    _, status, _ = main.update_ddns(FakeRequest(body={"household_id": "h1", "action": "set_interval", "interval_minutes": 7}))
+    assert status == 400
+
+
+def test_member_and_client_cannot_set_interval(endpoint):
+    _, _, call_as = endpoint
+    call_as("u-member", "member@example.com")
+    _, status, _ = main.update_ddns(FakeRequest(body={"household_id": "h1", "action": "set_interval", "interval_minutes": 5}))
+    assert status == 403
+
+    headers = {"Authorization": f"ApiKey {API_KEY}"}
+    _, status, _ = main.update_ddns(FakeRequest(body={"action": "set_interval", "interval_minutes": 5}, headers=headers))
+    assert status == 403
