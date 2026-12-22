@@ -72,7 +72,6 @@ resource "google_cloudfunctions2_function" "check_internet_status" {
     # Plain environment variables (non-sensitive).
     environment_variables = {
       GCP_PROJECT_ID           = var.project_id
-      ALERT_EMAIL              = var.alert_email
       MAX_MINUTES_WITHOUT_DATA = tostring(var.max_minutes_without_data)
       FIRESTORE_DATABASE       = var.firestore_database
     }
@@ -185,9 +184,8 @@ resource "google_cloud_run_service_iam_member" "whoami_invoker" {
 # requests carrying a valid Firebase ID token for a member of the target
 # household (see _verify_firebase_token/_is_household_member in main.py) —
 # the real access control lives in application code here, not in IAM.
-# ALERT_EMAIL is unused by this endpoint's authorization; it is only the
-# legacy alert-recipient fallback in _load_monitor_config, wired from the
-# now-optional var.alert_email (see ADR 0007/Fase 7 of ROADMAP.md).
+# The email channel additionally requires the household's `email_alerts`
+# permission (see ADR 0011).
 # ---------------------------------------------------------------------------
 
 resource "google_cloudfunctions2_function" "send_test_alert" {
@@ -216,7 +214,6 @@ resource "google_cloudfunctions2_function" "send_test_alert" {
 
     environment_variables = {
       GCP_PROJECT_ID     = var.project_id
-      ALERT_EMAIL        = var.alert_email
       FIRESTORE_DATABASE = var.firestore_database
     }
 
@@ -589,6 +586,73 @@ resource "google_cloud_run_service_iam_member" "set_household_status_invoker" {
   project  = var.project_id
   location = var.region
   service  = google_cloudfunctions2_function.set_household_status.name
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+}
+
+# ---------------------------------------------------------------------------
+# Cloud Function (Gen 2) — set-household-permissions
+#
+# Called from the platform admin screen to grant/revoke per-household
+# permissions (email alerts and DDNS, see ADR 0011/0012). Same access-control model as
+# list-households: IAM allows unauthenticated invocation, but the function
+# itself only acts on requests carrying a valid Firebase ID token whose email
+# matches var.super_admin_email.
+# ---------------------------------------------------------------------------
+
+resource "google_cloudfunctions2_function" "set_household_permissions" {
+  name     = "set-household-permissions"
+  location = var.region
+
+  labels = local.common_labels
+
+  build_config {
+    runtime     = "python312"
+    entry_point = "set_household_permissions"
+
+    source {
+      storage_source {
+        bucket = google_storage_bucket.function_source.name
+        object = google_storage_bucket_object.function_source.name
+      }
+    }
+  }
+
+  service_config {
+    available_memory   = "256M"
+    timeout_seconds    = 30
+    min_instance_count = 0
+    max_instance_count = 1
+
+    # DDNS settings are needed to release a household's hostname when its
+    # `ddns` permission is revoked (see ddns.tf and ADR 0012).
+    environment_variables = merge(
+      {
+        GCP_PROJECT_ID     = var.project_id
+        FIRESTORE_DATABASE = var.firestore_database
+        SUPER_ADMIN_EMAIL  = var.super_admin_email
+      },
+      local.ddns_environment,
+    )
+
+    dynamic "secret_environment_variables" {
+      for_each = local.ddns_cloudflare ? [1] : []
+      content {
+        key        = "CLOUDFLARE_API_TOKEN"
+        project_id = var.project_id
+        secret     = data.google_secret_manager_secret.cloudflare_api_token[0].secret_id
+        version    = "latest"
+      }
+    }
+
+    service_account_email = var.sa_email
+  }
+}
+
+resource "google_cloud_run_service_iam_member" "set_household_permissions_invoker" {
+  project  = var.project_id
+  location = var.region
+  service  = google_cloudfunctions2_function.set_household_permissions.name
   role     = "roles/run.invoker"
   member   = "allUsers"
 }

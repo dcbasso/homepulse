@@ -15,6 +15,10 @@
     "heartbeat_url": "https://<region>-<project>.cloudfunctions.net/ingest-heartbeat",
     "speedtest_url": "https://<region>-<project>.cloudfunctions.net/ingest-speedtest"
   },
+  "ddns": {
+    "enabled": false,
+    "update_url": "https://<region>-<project>.cloudfunctions.net/update-ddns"
+  },
   "log": {
     "path": "/var/log/speedtest-logger.log",
     "level": "info"

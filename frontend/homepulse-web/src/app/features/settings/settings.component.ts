@@ -30,6 +30,7 @@ import { Timestamp } from '@angular/fire/firestore';
 import { NavbarComponent } from '../../shared/navbar/navbar.component';
 import { SettingsDataService, TestAlertRequest } from './settings-data.service';
 import { AuthService } from '../../core/auth.service';
+import { HouseholdContextService } from '../../core/household-context.service';
 import { MonitorConfig, Recipient, TelegramRecipient } from '../../core/models/monitor-config.model';
 import { TelegramHelpDialogComponent } from './components/telegram-help-dialog/telegram-help-dialog.component';
 import { formatPreview } from './date-format-preview.util';
@@ -273,108 +274,110 @@ function maskBotToken(token: string): string {
             <mat-card-title>{{ 'SETTINGS.SECTION_EMAIL' | translate }}</mat-card-title>
           </mat-card-header>
           <mat-card-content>
+            @if (canUseEmailAlerts()) {
+              <p class="section-label">{{ 'SETTINGS.SECTION_RECIPIENTS' | translate }}</p>
 
-            <p class="section-label">{{ 'SETTINGS.SECTION_RECIPIENTS' | translate }}</p>
+              <div class="chip-list">
+                @for (r of recipients(); track r.email; let i = $index) {
+                  <div class="recipient-chip">
+                    <span class="chip-body" (click)="openEditRecipient(i)">
+                      <span class="chip-email">{{ r.email }}</span>
+                      <span class="chip-sep">|</span>
+                      <span class="chip-name">{{ r.name }}</span>
+                    </span>
+                    <button
+                      type="button"
+                      class="chip-remove"
+                      (click)="removeRecipient(i)"
+                      [attr.aria-label]="'COMMON.REMOVE' | translate"
+                    >×</button>
+                  </div>
+                }
+              </div>
 
-            <div class="chip-list">
-              @for (r of recipients(); track r.email; let i = $index) {
-                <div class="recipient-chip">
-                  <span class="chip-body" (click)="openEditRecipient(i)">
-                    <span class="chip-email">{{ r.email }}</span>
-                    <span class="chip-sep">|</span>
-                    <span class="chip-name">{{ r.name }}</span>
-                  </span>
-                  <button
-                    type="button"
-                    class="chip-remove"
-                    (click)="removeRecipient(i)"
-                    [attr.aria-label]="'COMMON.REMOVE' | translate"
-                  >×</button>
+              @if (showRecipientForm()) {
+                <div class="recipient-form" [formGroup]="addForm">
+                  <div class="recipient-form-fields">
+                    <mat-form-field appearance="outline" class="recipient-field">
+                      <mat-label>{{ 'SETTINGS.FIELD_RECIPIENT_NAME' | translate }}</mat-label>
+                      <input matInput type="text" formControlName="name" />
+                    </mat-form-field>
+                    <mat-form-field appearance="outline" class="recipient-field">
+                      <mat-label>{{ 'SETTINGS.FIELD_RECIPIENT_EMAIL' | translate }}</mat-label>
+                      <input matInput type="email" formControlName="email" />
+                      @if (addForm.get('email')?.invalid && addForm.get('email')?.touched) {
+                        <mat-error>{{ 'SETTINGS.FIELD_EMAIL_INVALID' | translate }}</mat-error>
+                      }
+                    </mat-form-field>
+                  </div>
+                  <div class="recipient-form-actions">
+                    <button type="button" mat-button (click)="cancelRecipientForm()">
+                      {{ 'SETTINGS.CANCEL' | translate }}
+                    </button>
+                    <button
+                      type="button"
+                      mat-raised-button
+                      color="primary"
+                      (click)="confirmRecipient()"
+                      [disabled]="addForm.invalid"
+                    >
+                      {{ 'SETTINGS.CONFIRM' | translate }}
+                    </button>
+                  </div>
                 </div>
+              } @else {
+                <button type="button" mat-stroked-button (click)="openAddRecipient()">
+                  + {{ 'SETTINGS.ADD_RECIPIENT' | translate }}
+                </button>
               }
-            </div>
 
-            @if (showRecipientForm()) {
-              <div class="recipient-form" [formGroup]="addForm">
-                <div class="recipient-form-fields">
-                  <mat-form-field appearance="outline" class="recipient-field">
-                    <mat-label>{{ 'SETTINGS.FIELD_RECIPIENT_NAME' | translate }}</mat-label>
-                    <input matInput type="text" formControlName="name" />
-                  </mat-form-field>
-                  <mat-form-field appearance="outline" class="recipient-field">
-                    <mat-label>{{ 'SETTINGS.FIELD_RECIPIENT_EMAIL' | translate }}</mat-label>
-                    <input matInput type="email" formControlName="email" />
-                    @if (addForm.get('email')?.invalid && addForm.get('email')?.touched) {
-                      <mat-error>{{ 'SETTINGS.FIELD_EMAIL_INVALID' | translate }}</mat-error>
-                    }
-                  </mat-form-field>
-                </div>
-                <div class="recipient-form-actions">
-                  <button type="button" mat-button (click)="cancelRecipientForm()">
-                    {{ 'SETTINGS.CANCEL' | translate }}
-                  </button>
-                  <button
-                    type="button"
-                    mat-raised-button
-                    color="primary"
-                    (click)="confirmRecipient()"
-                    [disabled]="addForm.invalid"
-                  >
-                    {{ 'SETTINGS.CONFIRM' | translate }}
-                  </button>
-                </div>
+              <div class="checkbox-group">
+                <mat-checkbox formControlName="notify_on_down">
+                  {{ 'SETTINGS.FIELD_NOTIFY_DOWN' | translate }}
+                </mat-checkbox>
+                <mat-checkbox formControlName="notify_on_recovery">
+                  {{ 'SETTINGS.FIELD_NOTIFY_RECOVERY' | translate }}
+                </mat-checkbox>
+              </div>
+
+              <mat-form-field appearance="outline" class="full-width">
+                <mat-label>{{ 'SETTINGS.FIELD_SUBJECT_PREFIX' | translate }}</mat-label>
+                <input matInput type="text" formControlName="email_subject_prefix" />
+                <mat-hint>{{ 'SETTINGS.FIELD_SUBJECT_PREFIX_HINT' | translate }}</mat-hint>
+              </mat-form-field>
+
+              <mat-form-field appearance="outline" class="full-width">
+                <mat-label>{{ 'SETTINGS.FIELD_SUBJECT_DOWN' | translate }}</mat-label>
+                <span matTextPrefix class="subject-prefix">[&nbsp;{{ form.get('email_subject_prefix')?.value || defaultSubjectPrefix }}&nbsp;]&nbsp;</span>
+                <input matInput type="text" formControlName="email_subject_down" />
+              </mat-form-field>
+
+              <mat-form-field appearance="outline" class="full-width">
+                <mat-label>{{ 'SETTINGS.FIELD_SUBJECT_UP' | translate }}</mat-label>
+                <span matTextPrefix class="subject-prefix">[&nbsp;{{ form.get('email_subject_prefix')?.value || defaultSubjectPrefix }}&nbsp;]&nbsp;</span>
+                <input matInput type="text" formControlName="email_subject_up" />
+              </mat-form-field>
+
+              <div class="test-send-row">
+                <button
+                  type="button"
+                  mat-stroked-button
+                  (click)="testSendEmail()"
+                  [disabled]="testingEmail() || recipients().length === 0"
+                >
+                  @if (testingEmail()) {
+                    <mat-spinner diameter="18" />
+                  } @else {
+                    {{ 'SETTINGS.TEST_SEND' | translate }}
+                  }
+                </button>
+                @if (recipients().length === 0) {
+                  <span class="test-send-hint">{{ 'SETTINGS.TEST_SEND_NO_RECIPIENTS' | translate }}</span>
+                }
               </div>
             } @else {
-              <button type="button" mat-stroked-button (click)="openAddRecipient()">
-                + {{ 'SETTINGS.ADD_RECIPIENT' | translate }}
-              </button>
+              <p class="placeholder-hint">{{ 'SETTINGS.EMAIL_NOT_PERMITTED' | translate }}</p>
             }
-
-            <div class="checkbox-group">
-              <mat-checkbox formControlName="notify_on_down">
-                {{ 'SETTINGS.FIELD_NOTIFY_DOWN' | translate }}
-              </mat-checkbox>
-              <mat-checkbox formControlName="notify_on_recovery">
-                {{ 'SETTINGS.FIELD_NOTIFY_RECOVERY' | translate }}
-              </mat-checkbox>
-            </div>
-
-            <mat-form-field appearance="outline" class="full-width">
-              <mat-label>{{ 'SETTINGS.FIELD_SUBJECT_PREFIX' | translate }}</mat-label>
-              <input matInput type="text" formControlName="email_subject_prefix" />
-              <mat-hint>{{ 'SETTINGS.FIELD_SUBJECT_PREFIX_HINT' | translate }}</mat-hint>
-            </mat-form-field>
-
-            <mat-form-field appearance="outline" class="full-width">
-              <mat-label>{{ 'SETTINGS.FIELD_SUBJECT_DOWN' | translate }}</mat-label>
-              <span matTextPrefix class="subject-prefix">[&nbsp;{{ form.get('email_subject_prefix')?.value || defaultSubjectPrefix }}&nbsp;]&nbsp;</span>
-              <input matInput type="text" formControlName="email_subject_down" />
-            </mat-form-field>
-
-            <mat-form-field appearance="outline" class="full-width">
-              <mat-label>{{ 'SETTINGS.FIELD_SUBJECT_UP' | translate }}</mat-label>
-              <span matTextPrefix class="subject-prefix">[&nbsp;{{ form.get('email_subject_prefix')?.value || defaultSubjectPrefix }}&nbsp;]&nbsp;</span>
-              <input matInput type="text" formControlName="email_subject_up" />
-            </mat-form-field>
-
-            <div class="test-send-row">
-              <button
-                type="button"
-                mat-stroked-button
-                (click)="testSendEmail()"
-                [disabled]="testingEmail() || recipients().length === 0"
-              >
-                @if (testingEmail()) {
-                  <mat-spinner diameter="18" />
-                } @else {
-                  {{ 'SETTINGS.TEST_SEND' | translate }}
-                }
-              </button>
-              @if (recipients().length === 0) {
-                <span class="test-send-hint">{{ 'SETTINGS.TEST_SEND_NO_RECIPIENTS' | translate }}</span>
-              }
-            </div>
-
           </mat-card-content>
         </mat-card>
 
@@ -764,6 +767,13 @@ export class SettingsComponent implements OnInit {
   private destroyRef  = inject(DestroyRef);
   private cdr         = inject(ChangeDetectorRef);
   private dialog      = inject(MatDialog);
+  private householdContext = inject(HouseholdContextService);
+
+  /**
+   * True when the active household may use email alerts (ADR 0011). Without
+   * it the email section is replaced by an explanation; Telegram is unaffected.
+   */
+  readonly canUseEmailAlerts = this.householdContext.canUseEmailAlerts;
 
   /** True while the Firestore save operation is in flight. */
   readonly saving = signal(false);
@@ -1162,7 +1172,7 @@ export class SettingsComponent implements OnInit {
    * format, filled with synthetic sample data.
    */
   async testSendEmail(): Promise<void> {
-    if (this.testingEmail() || this.recipients().length === 0) return;
+    if (this.testingEmail() || this.recipients().length === 0 || !this.canUseEmailAlerts()) return;
     this.testingEmail.set(true);
     try {
       const sent = await this.dataService.sendTestAlert({

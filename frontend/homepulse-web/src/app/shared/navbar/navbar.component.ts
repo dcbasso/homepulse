@@ -86,6 +86,11 @@ const MOBILE_BREAKPOINT = '(max-width: 768px)';
           <a mat-list-item routerLink="/client" routerLinkActive="active-link" (click)="drawer.close()">
             {{ 'NAV.CLIENT' | translate }}
           </a>
+          @if (canUseDdns()) {
+            <a mat-list-item routerLink="/ddns" routerLinkActive="active-link" (click)="drawer.close()">
+              {{ 'NAV.DDNS' | translate }}
+            </a>
+          }
           @if (isSuperAdmin()) {
             <a mat-list-item routerLink="/admin/households" routerLinkActive="active-link" (click)="drawer.close()">
               {{ 'NAV.ADMIN_HOUSEHOLDS' | translate }}
@@ -151,6 +156,11 @@ const MOBILE_BREAKPOINT = '(max-width: 768px)';
               <a mat-button routerLink="/client" routerLinkActive="active-link">
                 {{ 'NAV.CLIENT' | translate }}
               </a>
+              @if (canUseDdns()) {
+                <a mat-button routerLink="/ddns" routerLinkActive="active-link">
+                  {{ 'NAV.DDNS' | translate }}
+                </a>
+              }
               @if (isSuperAdmin()) {
                 <a mat-button routerLink="/admin/households" routerLinkActive="active-link">
                   {{ 'NAV.ADMIN_HOUSEHOLDS' | translate }}
@@ -310,6 +320,9 @@ export class NavbarComponent {
 
   /** Id of the currently active household. */
   protected activeHouseholdId = computed(() => this.householdContext.activeHousehold()?.id ?? null);
+
+  /** Whether the active household may use DDNS (ADR 0012), which shows the DDNS link. */
+  protected canUseDdns = this.householdContext.canUseDdns;
 
   /** True when the signed-in user can manage the active household's members. */
   /** True when the signed-in user is the platform-wide super-admin (see `superAdminGuard`). */

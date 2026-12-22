@@ -82,6 +82,20 @@ export class HouseholdContextService {
   });
 
   /**
+   * True when the active household was granted the email-alerts permission
+   * by the platform super-admin (ADR 0011). The backend enforces the same
+   * rule; this only decides whether the Settings screen offers email.
+   */
+  readonly canUseEmailAlerts = computed(() => this.activeHousehold()?.permissions.email_alerts === true);
+
+  /**
+   * True when the active household was granted the DDNS permission by the
+   * platform super-admin (ADR 0012). The backend enforces the same rule;
+   * this only decides whether the DDNS screen is offered.
+   */
+  readonly canUseDdns = computed(() => this.activeHousehold()?.permissions.ddns === true);
+
+  /**
    * Resolves the household memberships for a given Firebase user directly,
    * without going through the reactive {@link households$} stream — used by
    * the login flow to decide whether access is granted before navigating.
@@ -169,7 +183,7 @@ export class HouseholdContextService {
   }
 
   /**
-   * Loads a household's display name and pairs it with the given role.
+   * Loads a household's display name and permissions and pairs them with the given role.
    *
    * Returns null for a deactivated household (`status !== 'active'`) so it
    * is excluded from the signed-in user's memberships entirely — this is
@@ -189,7 +203,7 @@ export class HouseholdContextService {
     if (status !== 'active') {
       return null;
     }
-    return { id: householdId, name: data?.name ?? householdId, role, status };
+    return { id: householdId, name: data?.name ?? householdId, role, status, permissions: data?.permissions ?? {} };
   }
 
   private householdIdOf(memberRef: DocumentReference): string {

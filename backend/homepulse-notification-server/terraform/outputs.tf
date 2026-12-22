@@ -36,3 +36,14 @@ output "set_household_status_url" {
   description = "Public URL of the set-household-status Cloud Function. Copy into the frontend's environment.ts/environment.prod.ts as setHouseholdStatusFunctionUrl."
   value       = google_cloudfunctions2_function.set_household_status.service_config[0].uri
 }
+
+output "set_household_permissions_url" {
+  description = "Public URL of the set-household-permissions Cloud Function. Copy into the frontend's environment.ts/environment.prod.ts as setHouseholdPermissionsFunctionUrl."
+  value       = google_cloudfunctions2_function.set_household_permissions.service_config[0].uri
+}
+
+output "update_ddns_url" {
+  description = "Public URL of the update-ddns Cloud Function (null while ddns_provider is \"none\"). Copy into the frontend's environment.ts/environment.prod.ts as ddnsFunctionUrl and into the client's config.json as ddns.update_url."
+  value       = local.ddns_enabled ? google_cloudfunctions2_function.update_ddns[0].service_config[0].uri : null
+}
+

@@ -27,7 +27,8 @@
         "PREFERENCES": "Preferencias",
         "CLIENT": "Client",
         "HOUSEHOLD": "Hogar",
-        "ADMIN_HOUSEHOLDS": "Hogares"
+        "ADMIN_HOUSEHOLDS": "Hogares",
+        "DDNS": "DDNS"
     },
     "PREFERENCES": {
         "TITLE": "Preferencias",
@@ -169,7 +170,8 @@
         "TEST_SEND": "Probar envío",
         "TEST_SEND_NO_RECIPIENTS": "Agrega un destinatario para probar",
         "TEST_SEND_SUCCESS": "Prueba enviada a {{count}} destinatario(s)",
-        "TEST_SEND_ERROR": "Error al enviar la prueba"
+        "TEST_SEND_ERROR": "Error al enviar la prueba",
+        "EMAIL_NOT_PERMITTED": "Las alertas por correo no están habilitadas para este hogar. Pide al administrador de la plataforma que las active — las alertas por Telegram siguen funcionando con normalidad."
     },
     "ADMIN_HOUSEHOLDS": {
         "TITLE": "Todos los hogares",
@@ -185,7 +187,12 @@
         "DEACTIVATE": "Desactivar",
         "CONFIRM_DEACTIVATE": "¿Desactivar \"{{name}}\"? Su dueño ya no podrá iniciar sesión y su cliente dejará de enviar datos. Esto se puede revertir después.",
         "STATUS_UPDATE_SUCCESS": "Estado del hogar actualizado",
-        "STATUS_UPDATE_ERROR": "No se pudo actualizar el estado. Inténtalo de nuevo."
+        "STATUS_UPDATE_ERROR": "No se pudo actualizar el estado. Inténtalo de nuevo.",
+        "PERMISSION_EMAIL_ALERTS": "Alertas por correo",
+        "PERMISSIONS_UPDATE_SUCCESS": "Permisos actualizados",
+        "PERMISSIONS_UPDATE_ERROR": "No se pudieron actualizar los permisos. Inténtalo de nuevo.",
+        "PERMISSION_DDNS": "DDNS",
+        "CONFIRM_REVOKE_DDNS": "¿Quitar el DDNS de \"{{name}}\"? Se borrarán el hostname y los registros DNS de este hogar."
     },
     "CLIENT": {
         "TITLE": "Cliente de monitoreo",
@@ -235,5 +242,33 @@
         "AUTHOR_GITHUB": "GitHub",
         "AUTHOR_LINKEDIN": "LinkedIn",
         "AUTHOR_WEBSITE": "Sitio personal"
+    },
+    "DDNS": {
+        "TITLE": "DNS dinámico (DDNS)",
+        "LOAD_ERROR": "No se pudo cargar el DDNS. Inténtalo de nuevo.",
+        "NOT_CONFIGURED": "El DDNS aún no está configurado en esta plataforma.",
+        "HOSTNAME": "Hostname",
+        "NO_HOSTNAME": "Todavía no se eligió un hostname.",
+        "SUBDOMAIN": "Nombre",
+        "SUBDOMAIN_HINT": "Letras minúsculas, números y guiones internos.",
+        "SUBDOMAIN_INVALID": "Usa de 1 a 63 letras minúsculas, números o guiones internos.",
+        "SAVE": "Guardar",
+        "FIRST_SAVE_HINT": "Al guardar por primera vez, el hostname apunta a la IP de este dispositivo. El cliente lo cambia a la IP de tu casa en la próxima verificación.",
+        "POINT_HERE": "Apuntar a la IP de este dispositivo",
+        "RELEASE": "Quitar hostname",
+        "READ_ONLY_HINT": "Solo el dueño o un administrador del hogar puede cambiar el hostname.",
+        "CLIENT_SETUP": "Configuración del cliente",
+        "CLIENT_SETUP_HINT": "Agrega esto al config.json del cliente. Usa la misma clave de API, verifica la IP cada {{minutes}} minutos y solo actualiza el DNS cuando la IP cambia.",
+        "HISTORY": "Historial de cambios",
+        "NO_HISTORY": "No hay cambios registrados.",
+        "SOURCE_CLIENT": "cliente",
+        "SOURCE_WEB": "app",
+        "SAVE_SUCCESS": "Hostname guardado",
+        "POINT_HERE_SUCCESS": "El hostname ahora apunta a este dispositivo",
+        "RELEASE_CONFIRM": "¿Quitar {{fqdn}}? Se borrarán sus registros DNS y su historial.",
+        "RELEASE_SUCCESS": "Hostname quitado",
+        "ERROR_TAKEN": "Ese nombre ya está en uso. Elige otro.",
+        "ERROR_INVALID": "Nombre inválido o reservado.",
+        "ERROR": "No se pudo actualizar el DDNS. Inténtalo de nuevo."
     }
 }

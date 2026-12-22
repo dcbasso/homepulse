@@ -27,7 +27,8 @@
         "PREFERENCES": "Preferences",
         "CLIENT": "Client",
         "HOUSEHOLD": "Household",
-        "ADMIN_HOUSEHOLDS": "Households"
+        "ADMIN_HOUSEHOLDS": "Households",
+        "DDNS": "DDNS"
     },
     "PREFERENCES": {
         "TITLE": "Preferences",
@@ -169,7 +170,8 @@
         "TEST_SEND": "Test send",
         "TEST_SEND_NO_RECIPIENTS": "Add a recipient to test",
         "TEST_SEND_SUCCESS": "Test sent to {{count}} recipient(s)",
-        "TEST_SEND_ERROR": "Test send failed"
+        "TEST_SEND_ERROR": "Test send failed",
+        "EMAIL_NOT_PERMITTED": "Email alerts are not enabled for this household. Ask the platform administrator to enable them — Telegram alerts keep working as usual."
     },
     "ADMIN_HOUSEHOLDS": {
         "TITLE": "All households",
@@ -185,7 +187,12 @@
         "DEACTIVATE": "Deactivate",
         "CONFIRM_DEACTIVATE": "Deactivate \"{{name}}\"? Its owner will no longer be able to log in and its client will stop sending data. This can be reverted later.",
         "STATUS_UPDATE_SUCCESS": "Household status updated",
-        "STATUS_UPDATE_ERROR": "Could not update the status. Please try again."
+        "STATUS_UPDATE_ERROR": "Could not update the status. Please try again.",
+        "PERMISSION_EMAIL_ALERTS": "Email alerts",
+        "PERMISSIONS_UPDATE_SUCCESS": "Permissions updated",
+        "PERMISSIONS_UPDATE_ERROR": "Could not update permissions. Please try again.",
+        "PERMISSION_DDNS": "DDNS",
+        "CONFIRM_REVOKE_DDNS": "Remove DDNS from \"{{name}}\"? This household's hostname and DNS records will be deleted."
     },
     "CLIENT": {
         "TITLE": "Monitoring client",
@@ -235,5 +242,33 @@
         "AUTHOR_GITHUB": "GitHub",
         "AUTHOR_LINKEDIN": "LinkedIn",
         "AUTHOR_WEBSITE": "Personal website"
+    },
+    "DDNS": {
+        "TITLE": "Dynamic DNS (DDNS)",
+        "LOAD_ERROR": "Could not load DDNS. Please try again.",
+        "NOT_CONFIGURED": "DDNS has not been set up on this platform yet.",
+        "HOSTNAME": "Hostname",
+        "NO_HOSTNAME": "No hostname chosen yet.",
+        "SUBDOMAIN": "Name",
+        "SUBDOMAIN_HINT": "Lowercase letters, digits and inner hyphens.",
+        "SUBDOMAIN_INVALID": "Use 1 to 63 lowercase letters, digits or inner hyphens.",
+        "SAVE": "Save",
+        "FIRST_SAVE_HINT": "On the first save the hostname points to this device's IP. The client switches it to your home IP on its next check.",
+        "POINT_HERE": "Point to this device's IP",
+        "RELEASE": "Remove hostname",
+        "READ_ONLY_HINT": "Only the household owner or an admin can change the hostname.",
+        "CLIENT_SETUP": "Client setup",
+        "CLIENT_SETUP_HINT": "Add this to the client's config.json. It uses the same API key, checks the IP every {{minutes}} minutes and only updates DNS when the IP changes.",
+        "HISTORY": "Change history",
+        "NO_HISTORY": "No changes recorded.",
+        "SOURCE_CLIENT": "client",
+        "SOURCE_WEB": "app",
+        "SAVE_SUCCESS": "Hostname saved",
+        "POINT_HERE_SUCCESS": "Hostname now points to this device",
+        "RELEASE_CONFIRM": "Remove {{fqdn}}? Its DNS records and history will be deleted.",
+        "RELEASE_SUCCESS": "Hostname removed",
+        "ERROR_TAKEN": "That name is already taken. Choose another one.",
+        "ERROR_INVALID": "Invalid or reserved name.",
+        "ERROR": "Could not update DDNS. Please try again."
     }
 }

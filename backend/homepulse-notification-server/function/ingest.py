@@ -21,6 +21,8 @@ from datetime import datetime, timezone
 import functions_framework
 from google.cloud import firestore
 
+from payload_validation import PayloadValidationError, build_heartbeat_document, build_speedtest_document
+
 # The Cloud Run Python runtime pre-configures the root logger with its own
 # handler, making `logging.basicConfig()` a no-op (it only takes effect when
 # the root logger has no handlers yet). Attaching an explicit handler here
@@ -46,14 +48,6 @@ API_KEY_HEADER_PREFIX = "ApiKey "
 # only a lookup hint for finding the household doc — actual authentication
 # is the SHA-256 hash check against that household's api_keys[] allowlist.
 API_KEY_ID_PREFIX = "hpk_"
-
-# Placeholder stored when the client could not resolve its own external IP.
-UNKNOWN_IP = "unknown"
-
-# Fields required in a POST /speedtest body, and which of those are numeric
-# (validated as int/float rather than accepted as arbitrary JSON values).
-SPEEDTEST_STRING_FIELDS = ("server", "isp", "external_ip_v4", "external_ip_v6", "result_url")
-SPEEDTEST_NUMERIC_FIELDS = ("download_mbps", "upload_mbps", "ping_ms", "jitter_ms", "packet_loss_pct")
 
 
 def _get_firestore_client() -> firestore.Client:
@@ -155,53 +149,28 @@ def _authenticate(request, db: firestore.Client) -> tuple[str | None, tuple[dict
     return household_id, None
 
 
-@functions_framework.http
-def ingest_heartbeat(request) -> tuple[dict, int]:
-    """Receives a liveness heartbeat from the Rust client and stores it.
-
-    Expects a JSON body with optional `external_ip_v4` / `external_ip_v6`
-    string fields (defaulting to "unknown" when absent, mirroring the
-    previous direct-Firestore client behavior). The document is written to
-    `households/{household_id}/heartbeats/{auto_id}` with a server-assigned
-    timestamp.
+def _json_object(request) -> dict:
+    """Decodes the request body as a JSON object.
 
     Args:
         request: HTTP request object provided by the Cloud Functions runtime.
 
     Returns:
-        A tuple of (response_body, http_status_code).
+        The decoded object, or an empty dict when the body is missing, not
+        JSON, or a JSON value other than an object (e.g. a list).
     """
-    if request.method != "POST":
-        return {"error": "Method not allowed"}, 405
-
-    db = _get_firestore_client()
-    household_id, auth_error = _authenticate(request, db)
-    if auth_error is not None:
-        return auth_error
-
-    payload = request.get_json(silent=True) or {}
-    document = {
-        "timestamp": datetime.now(timezone.utc),
-        "external_ip_v4": payload.get("external_ip_v4", UNKNOWN_IP),
-        "external_ip_v6": payload.get("external_ip_v6", UNKNOWN_IP),
-    }
-
-    db.collection(COLLECTION_HOUSEHOLDS).document(household_id).collection(
-        COLLECTION_HEARTBEATS
-    ).document().set(document)
-
-    logger.info("Heartbeat ingested for household %s", household_id)
-    return {"status": "ok"}, 201
+    payload = request.get_json(silent=True)
+    return payload if isinstance(payload, dict) else {}
 
 
 @functions_framework.http
-def ingest_speedtest(request) -> tuple[dict, int]:
-    """Receives a speedtest measurement from the Rust client and stores it.
+def ingest_heartbeat(request) -> tuple[dict, int]:
+    """Receives a liveness heartbeat from the Rust client and stores it.
 
-    Expects a JSON body with all of `download_mbps`, `upload_mbps`,
-    `ping_ms`, `jitter_ms`, `packet_loss_pct` (numeric), and `server`,
-    `isp`, `external_ip_v4`, `external_ip_v6`, `result_url` (string). The
-    document is written to `households/{household_id}/speedtest_results/{auto_id}`
+    Expects a JSON body with optional `external_ip_v4` / `external_ip_v6`
+    string fields. Values that are not a valid IP of the expected family are
+    stored as "unknown" (see payload_validation.build_heartbeat_document). The
+    document is written to `households/{household_id}/heartbeats/{auto_id}`
     with a server-assigned timestamp.
 
     Args:
@@ -218,29 +187,47 @@ def ingest_speedtest(request) -> tuple[dict, int]:
     if auth_error is not None:
         return auth_error
 
-    payload = request.get_json(silent=True) or {}
+    payload = _json_object(request)
+    document = build_heartbeat_document(payload, datetime.now(timezone.utc))
 
-    missing_fields = [
-        field
-        for field in SPEEDTEST_STRING_FIELDS + SPEEDTEST_NUMERIC_FIELDS
-        if field not in payload
-    ]
-    if missing_fields:
-        return {"error": f"Missing required fields: {', '.join(missing_fields)}"}, 400
+    db.collection(COLLECTION_HOUSEHOLDS).document(household_id).collection(
+        COLLECTION_HEARTBEATS
+    ).document().set(document)
 
-    invalid_fields = [
-        field
-        for field in SPEEDTEST_NUMERIC_FIELDS
-        if not isinstance(payload[field], (int, float)) or isinstance(payload[field], bool)
-    ]
-    if invalid_fields:
-        return {"error": f"Fields must be numeric: {', '.join(invalid_fields)}"}, 400
+    logger.info("Heartbeat ingested for household %s", household_id)
+    return {"status": "ok"}, 201
 
-    document = {
-        "timestamp": datetime.now(timezone.utc),
-        **{field: payload[field] for field in SPEEDTEST_NUMERIC_FIELDS},
-        **{field: payload[field] for field in SPEEDTEST_STRING_FIELDS},
-    }
+
+@functions_framework.http
+def ingest_speedtest(request) -> tuple[dict, int]:
+    """Receives a speedtest measurement from the Rust client and stores it.
+
+    Expects a JSON body with all of `download_mbps`, `upload_mbps`,
+    `ping_ms`, `jitter_ms`, `packet_loss_pct` (finite, non-negative and
+    bounded numbers), plus optional `server`, `isp`, `result_url` (strings,
+    truncated), `external_ip_v4`/`external_ip_v6` (validated IPs) and
+    `timestamp` (ISO-8601 measurement time, trusted only within a small
+    window around the server clock). See payload_validation.py. The document
+    is written to `households/{household_id}/speedtest_results/{auto_id}`.
+
+    Args:
+        request: HTTP request object provided by the Cloud Functions runtime.
+
+    Returns:
+        A tuple of (response_body, http_status_code).
+    """
+    if request.method != "POST":
+        return {"error": "Method not allowed"}, 405
+
+    db = _get_firestore_client()
+    household_id, auth_error = _authenticate(request, db)
+    if auth_error is not None:
+        return auth_error
+
+    try:
+        document = build_speedtest_document(_json_object(request), datetime.now(timezone.utc))
+    except PayloadValidationError as exc:
+        return {"error": str(exc)}, 400
 
     db.collection(COLLECTION_HOUSEHOLDS).document(household_id).collection(
         COLLECTION_SPEEDTEST_RESULTS

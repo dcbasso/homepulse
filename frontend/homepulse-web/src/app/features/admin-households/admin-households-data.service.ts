@@ -2,6 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../core/auth.service';
+import { HouseholdPermissions } from '../../core/models/household.model';
 import { environment } from '../../../environments/environment';
 
 /** Account-level metadata for one household, as returned by `list-households`. */
@@ -11,6 +12,8 @@ export interface HouseholdSummary {
   status: string;
   ownerEmail: string | null;
   apiKeyCount: number;
+  /** Features granted to the household by the super-admin (ADR 0011). */
+  permissions: HouseholdPermissions;
 }
 
 /** Wire shape returned by the `list-households` Cloud Function. */
@@ -21,6 +24,7 @@ interface ListHouseholdsResponse {
     status: string;
     owner_email: string | null;
     api_key_count: number;
+    permissions?: HouseholdPermissions;
   }[];
 }
 
@@ -61,6 +65,7 @@ export class AdminHouseholdsDataService {
       status: h.status,
       ownerEmail: h.owner_email,
       apiKeyCount: h.api_key_count,
+      permissions: h.permissions ?? {},
     }));
   }
 
@@ -108,6 +113,29 @@ export class AdminHouseholdsDataService {
       this.http.post<{ ok: boolean }>(
         environment.setHouseholdStatusFunctionUrl,
         { household_id: householdId, status },
+        { headers: { Authorization: `Bearer ${idToken}` } },
+      ),
+    );
+  }
+
+  /**
+   * Grants or revokes per-household permissions (ADR 0011). Restricted
+   * server-side to the super-admin; only the keys sent are changed.
+   *
+   * @param householdId - Household to update.
+   * @param permissions - Permissions to set, e.g. `{ email_alerts: true }`.
+   * @throws Error when the caller is not signed in, or the Cloud Function
+   *   rejects the request.
+   */
+  async setHouseholdPermissions(householdId: string, permissions: HouseholdPermissions): Promise<void> {
+    const idToken = await this.authService.getIdToken();
+    if (!idToken) {
+      throw new Error('Not signed in');
+    }
+    await firstValueFrom(
+      this.http.post<{ ok: boolean }>(
+        environment.setHouseholdPermissionsFunctionUrl,
+        { household_id: householdId, permissions },
         { headers: { Authorization: `Bearer ${idToken}` } },
       ),
     );

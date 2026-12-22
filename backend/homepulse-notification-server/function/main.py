@@ -14,7 +14,7 @@ import logging
 import os
 import sys
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -27,7 +27,9 @@ from google.auth.transport.requests import Request
 from googleapiclient.discovery import build
 
 import api_keys
+import ddns
 from email_template import build_html_email
+from ingest import _extract_api_key, _resolve_household_id
 from ingest import ingest_heartbeat, ingest_speedtest  # noqa: F401 -- re-exported as Cloud Function entry points
 
 # The Cloud Run Python runtime pre-configures the root logger with its own
@@ -53,7 +55,7 @@ HOUSEHOLD_STATUS_ACTIVE = "active"
 
 # Value of `households/{id}.status` that marks a household as deactivated by
 # the platform admin — excluded from the outage check (see
-# _list_active_household_ids) and rejected by ingest.py, without deleting
+# _list_active_households) and rejected by ingest.py, without deleting
 # any of its data.
 HOUSEHOLD_STATUS_INACTIVE = "inactive"
 
@@ -69,7 +71,6 @@ STATE_DOC = "current"
 CONFIG_DOC = "current"
 
 DEFAULT_MAX_MINUTES = 5
-DEFAULT_ALERT_EMAIL = os.environ.get("ALERT_EMAIL", "")
 DEFAULT_SUBJECT_DOWN = "[homepulse] Internet is down"
 DEFAULT_SUBJECT_UP = "[homepulse] Internet is back"
 DEFAULT_BODY_DOWN = (
@@ -118,6 +119,28 @@ _CORS_HEADERS = {
 # Roles allowed to manage a household (invite members, issue API keys) —
 # mirrors the frontend's `canManage` check (see ADR 0003 for the role model).
 _MANAGE_ROLES = {"owner", "admin"}
+
+# Role of the member who owns a household — the default email-alert
+# recipient when the household has not configured any (see
+# `_load_monitor_config`).
+ROLE_OWNER = "owner"
+
+# Keys of the `households/{id}.permissions` map, granted per household by the
+# platform super-admin (see `set_household_permissions`). Every permission
+# defaults to off: a household without the key does not have it.
+#
+# PERMISSION_EMAIL_ALERTS gates every email this household can trigger
+# (outage/recovery alerts and test sends), since all of them go out through
+# the platform owner's Gmail account. Telegram uses each household's own bot
+# token and is never gated.
+PERMISSION_EMAIL_ALERTS = "email_alerts"
+
+# PERMISSION_DDNS lets a household own a hostname under the platform owner's
+# domain, kept pointing at its public IP (see `update_ddns`, ADR 0012).
+PERMISSION_DDNS = "ddns"
+
+# Every permission `set_household_permissions` accepts.
+_VALID_PERMISSIONS = {PERMISSION_EMAIL_ALERTS, PERMISSION_DDNS}
 
 # Email of the single platform-wide super-admin, allowed to list every
 # household (see `list_households`). Not a household role — this is
@@ -210,24 +233,91 @@ def _household_ref(db: firestore.Client, household_id: str) -> firestore.Documen
     return db.collection(COLLECTION_HOUSEHOLDS).document(household_id)
 
 
-def _list_active_household_ids(db: firestore.Client) -> list[str]:
-    """Lists the IDs of every household eligible for the outage check.
+def _list_active_households(db: firestore.Client) -> list[tuple[str, dict]]:
+    """Lists every household eligible for the outage check, with its root document.
+
+    Returning the document data alongside the ID lets the check read each
+    household's `permissions` without an extra Firestore read per household.
 
     Args:
         db: Authenticated Firestore client.
 
     Returns:
-        IDs of households whose `status` field equals HOUSEHOLD_STATUS_ACTIVE.
+        (household_id, household_data) pairs for households whose `status`
+        field equals HOUSEHOLD_STATUS_ACTIVE.
     """
     docs = db.collection(COLLECTION_HOUSEHOLDS).where("status", "==", HOUSEHOLD_STATUS_ACTIVE).stream()
-    return [doc.id for doc in docs]
+    return [(doc.id, doc.to_dict() or {}) for doc in docs]
 
 
-def _load_monitor_config(db: firestore.Client, household_id: str) -> MonitorConfig:
-    """Reads a household's monitoring configuration from Firestore, falling back to env var defaults.
+def _has_permission(household_data: dict, permission: str) -> bool:
+    """Checks whether a household has been granted a permission by the super-admin.
 
-    Applies lazy migration: if `alert_emails` is absent, falls back to the legacy
-    `alert_email` field, then to the ALERT_EMAIL environment variable.
+    Args:
+        household_data: The household's root document data.
+        permission: One of the PERMISSION_* keys.
+
+    Returns:
+        True only when `permissions.<permission>` is exactly True; a missing
+        map, missing key, or non-boolean value all mean "not granted".
+    """
+    permissions = household_data.get("permissions")
+    return isinstance(permissions, dict) and permissions.get(permission) is True
+
+
+def _find_owner_email(db: firestore.Client, household_id: str) -> str | None:
+    """Finds the email of a household's owner.
+
+    Args:
+        db: Authenticated Firestore client.
+        household_id: ID of the household.
+
+    Returns:
+        The owner's email, or None when the household has no owner member
+        with an email (not expected in normal operation).
+    """
+    owners = _household_ref(db, household_id).collection("members").where("role", "==", ROLE_OWNER).limit(1)
+    for snap in owners.stream():
+        email = (snap.to_dict() or {}).get("email")
+        if email:
+            return email
+    return None
+
+
+def _load_monitor_config(db: firestore.Client, household_id: str, email_alerts_allowed: bool) -> MonitorConfig:
+    """Loads a household's monitoring configuration and applies its email permission.
+
+    Without the email-alerts permission every email recipient is dropped, so
+    no outage/recovery email can go out through the platform's Gmail account
+    for that household; Telegram recipients are kept. With the permission, a
+    household that has not configured any recipient falls back to its own
+    owner's email — never to the platform owner's.
+
+    Args:
+        db: Authenticated Firestore client.
+        household_id: ID of the household to load configuration for.
+        email_alerts_allowed: Whether the household holds PERMISSION_EMAIL_ALERTS.
+
+    Returns:
+        The effective MonitorConfig for the outage check.
+    """
+    config = _read_monitor_config(db, household_id)
+    if not email_alerts_allowed:
+        if config.recipients:
+            logger.info("Household %s: email alerts not permitted — skipping email recipients", household_id)
+        return replace(config, recipients=[])
+    if config.recipients:
+        return config
+    owner_email = _find_owner_email(db, household_id)
+    return replace(config, recipients=[{"email": owner_email, "name": ""}] if owner_email else [])
+
+
+def _read_monitor_config(db: firestore.Client, household_id: str) -> MonitorConfig:
+    """Reads a household's monitoring configuration from Firestore, falling back to defaults.
+
+    Applies lazy migration: if `alert_emails` is absent, falls back to the
+    legacy single `alert_email` field. Recipients may come back empty; see
+    `_load_monitor_config` for how that is resolved.
 
     Args:
         db: Authenticated Firestore client.
@@ -243,7 +333,7 @@ def _load_monitor_config(db: firestore.Client, household_id: str) -> MonitorConf
 
         alert_emails = data.get("alert_emails") or []
         if not alert_emails:
-            legacy = data.get("alert_email", DEFAULT_ALERT_EMAIL)
+            legacy = data.get("alert_email")
             alert_emails = [legacy] if legacy else []
 
         recipient_names = data.get("recipient_names") or {}
@@ -251,8 +341,6 @@ def _load_monitor_config(db: firestore.Client, household_id: str) -> MonitorConf
             {"email": e, "name": recipient_names.get(e, "")}
             for e in alert_emails
         ]
-        if not recipients:
-            recipients = [{"email": DEFAULT_ALERT_EMAIL, "name": ""}]
 
         telegram_recipients = [
             {
@@ -279,11 +367,11 @@ def _load_monitor_config(db: firestore.Client, household_id: str) -> MonitorConf
             date_format=data.get("date_format") or DEFAULT_DATE_FORMAT,
         )
 
-    logger.warning("households/%s/monitor_config/current not found — using env var defaults", household_id)
+    logger.warning("households/%s/monitor_config/current not found — using defaults", household_id)
     max_minutes = int(os.environ.get("MAX_MINUTES_WITHOUT_DATA", DEFAULT_MAX_MINUTES))
     return MonitorConfig(
         max_minutes=max_minutes,
-        recipients=[{"email": DEFAULT_ALERT_EMAIL, "name": ""}],
+        recipients=[],
         subject_down=DEFAULT_SUBJECT_DOWN,
         subject_up=DEFAULT_SUBJECT_UP,
         body_down=DEFAULT_BODY_DOWN,
@@ -720,20 +808,25 @@ def _send_telegram_recovery_alert(
     _send_telegram_message(recipient["bot_token"], recipient["chat_id"], f"{subject}\n\n{body}")
 
 
-def _check_household(db: firestore.Client, household_id: str) -> None:
+def _check_household(db: firestore.Client, household_id: str, household_data: dict) -> None:
     """Runs the outage check for a single household and sends alerts if needed.
 
     Reads the household's latest heartbeat document, compares its timestamp
     against the configured threshold, and sends Gmail and/or Telegram alerts
     on state transitions (down→up or up→down). Incident documents are created
     and closed accordingly. Alerts are sent to all configured recipients on
-    each enabled channel, with per-recipient name substitution.
+    each enabled channel, with per-recipient name substitution. Email
+    recipients are only used when the household holds
+    PERMISSION_EMAIL_ALERTS (see `_load_monitor_config`).
 
     Args:
         db: Authenticated Firestore client.
         household_id: ID of the household to check.
+        household_data: The household's root document data (for its permissions).
     """
-    config = _load_monitor_config(db, household_id)
+    config = _load_monitor_config(
+        db, household_id, email_alerts_allowed=_has_permission(household_data, PERMISSION_EMAIL_ALERTS)
+    )
 
     last_timestamp = _get_latest_heartbeat_timestamp(db, household_id)
     if last_timestamp is None:
@@ -856,14 +949,14 @@ def check_internet_status(request) -> tuple[str, int]:
     """
     try:
         db = _get_firestore_client()
-        household_ids = _list_active_household_ids(db)
-        if not household_ids:
+        households = _list_active_households(db)
+        if not households:
             logger.warning("No active households found — skipping check")
             return "No active households", 200
 
-        for household_id in household_ids:
+        for household_id, household_data in households:
             try:
-                _check_household(db, household_id)
+                _check_household(db, household_id, household_data)
             except Exception as exc:
                 logger.exception("Household %s: unexpected error during check: %s", household_id, exc)
 
@@ -1063,6 +1156,21 @@ def _get_member_role(db: firestore.Client, household_id: str, uid: str, email: s
     return member.get("role") if member else None
 
 
+def _household_has_permission(db: firestore.Client, household_id: str, permission: str) -> bool:
+    """Reads a household's root document and checks one of its permissions.
+
+    Args:
+        db: Authenticated Firestore client.
+        household_id: ID of the household.
+        permission: One of the PERMISSION_* keys.
+
+    Returns:
+        True when the household exists and holds the permission.
+    """
+    snapshot = _household_ref(db, household_id).get()
+    return snapshot.exists and _has_permission(snapshot.to_dict() or {}, permission)
+
+
 @functions_framework.http
 def send_test_alert(request) -> tuple:
     """Sends a one-off test alert (email or Telegram) using draft settings values.
@@ -1072,6 +1180,9 @@ def send_test_alert(request) -> tuple:
     instead of pulling a real incident from Firestore. Requires a valid Firebase
     ID token (Authorization: Bearer <token>) belonging to a member of the
     target household; see _verify_firebase_token and _is_household_member.
+    The email channel additionally requires the household to hold
+    PERMISSION_EMAIL_ALERTS, since test emails go out through the platform
+    owner's Gmail account to arbitrary addresses; Telegram is not gated.
 
     Args:
         request: HTTP request. JSON body:
@@ -1112,6 +1223,10 @@ def send_test_alert(request) -> tuple:
 
     if channel not in ("email", "telegram") or not recipients:
         return {"error": "Invalid request"}, 400, _CORS_HEADERS
+
+    if channel == "email" and not _household_has_permission(db, household_id, PERMISSION_EMAIL_ALERTS):
+        logger.warning("Test email blocked for household %s: email alerts not permitted", household_id)
+        return {"error": "Email alerts not permitted"}, 403, _CORS_HEADERS
 
     now = datetime.now(timezone.utc)
     started_at = now - timedelta(minutes=TEST_ALERT_DOWNTIME_MINUTES)
@@ -1291,7 +1406,8 @@ def list_households(request) -> tuple:
     Returns:
         A tuple of (response_body, http_status_code, headers), where the
         body is `{"households": [{"id", "name", "status", "owner_email",
-        "api_key_count"}, ...]}`.
+        "api_key_count", "permissions"}, ...]}`, where `permissions` maps
+        every known PERMISSION_* key to a bool.
     """
     if request.method == "OPTIONS":
         return "", 204, _CORS_HEADERS
@@ -1315,6 +1431,7 @@ def list_households(request) -> tuple:
                 "status": data.get("status", ""),
                 "owner_email": owner_emails.get(snap.id),
                 "api_key_count": len(data.get("api_keys", [])),
+                "permissions": {name: _has_permission(data, name) for name in sorted(_VALID_PERMISSIONS)},
             }
         )
 
@@ -1326,7 +1443,7 @@ def set_household_status(request) -> tuple:
     """Activates or deactivates a household, for the super-admin overview.
 
     Deactivating a household stops it being counted by the periodic outage
-    check (see `_list_active_household_ids`) and makes `ingest_heartbeat`/
+    check (see `_list_active_households`) and makes `ingest_heartbeat`/
     `ingest_speedtest` reject its client's data (see `ingest.py`), and the
     frontend additionally signs out and denies login to a user whose only
     household(s) are inactive (see `HouseholdContextService`). No data is
@@ -1368,3 +1485,297 @@ def set_household_status(request) -> tuple:
 
     logger.info("Household %s status set to %s by %s", household_id, status, claims.get("email"))
     return {"ok": True}, 200, _CORS_HEADERS
+
+
+def _json_object_body(request) -> dict:
+    """Decodes the request JSON body as a dict, returning {} for invalid or non-object bodies.
+
+    Args:
+        request: HTTP request object provided by the Cloud Functions runtime.
+
+    Returns:
+        The decoded JSON object, or an empty dict if the body is missing,
+        malformed, or not a JSON object (e.g. a JSON array).
+    """
+    raw = request.get_json(silent=True)
+    return raw if isinstance(raw, dict) else {}
+
+
+def _parse_permission_changes(raw: object) -> dict[str, bool] | None:
+    """Validates the `permissions` object sent to `set_household_permissions`.
+
+    Args:
+        raw: The decoded `permissions` value from the request body.
+
+    Returns:
+        The requested changes, or None when the value is not a non-empty
+        object whose keys are all known permissions with boolean values.
+    """
+    if not isinstance(raw, dict) or not raw:
+        return None
+    if any(name not in _VALID_PERMISSIONS or not isinstance(value, bool) for name, value in raw.items()):
+        return None
+    return dict(raw)
+
+
+@functions_framework.http
+def set_household_permissions(request) -> tuple:
+    """Grants or revokes per-household permissions, for the super-admin overview.
+
+    Permissions live in `households/{id}.permissions` and default to off
+    (see PERMISSION_*). Households cannot change their own permissions:
+    `firestore.rules` gives members no write access to the household's root
+    document, so this super-admin-only function is the single writer.
+    Only the keys sent are changed; other permissions are left untouched.
+    Revoking PERMISSION_DDNS also releases the household's hostname (DNS
+    records, reservation and history) so it stops pointing at the
+    household's IP; a DNS provider failure is reported as
+    `"ddns_cleanup": "failed"` without undoing the permission change.
+
+    Restricted to `SUPER_ADMIN_EMAIL`, same as `list_households`.
+
+    Args:
+        request: HTTP request. JSON body:
+            household_id: ID of the household to update.
+            permissions: Object mapping permission names (e.g.
+                "email_alerts") to booleans.
+
+    Returns:
+        A tuple of (response_body, http_status_code, headers).
+    """
+    if request.method == "OPTIONS":
+        return "", 204, _CORS_HEADERS
+
+    claims = _verify_firebase_token(request)
+    if claims is None:
+        return {"error": "Unauthorized"}, 401, _CORS_HEADERS
+
+    if not SUPER_ADMIN_EMAIL or claims.get("email") != SUPER_ADMIN_EMAIL:
+        return {"error": "Forbidden"}, 403, _CORS_HEADERS
+
+    payload = _json_object_body(request)
+    household_id = payload.get("household_id")
+    changes = _parse_permission_changes(payload.get("permissions"))
+
+    if not household_id or changes is None:
+        return {"error": "Invalid request"}, 400, _CORS_HEADERS
+
+    db = _get_firestore_client()
+    household_ref = _household_ref(db, household_id)
+    if not household_ref.get().exists:
+        return {"error": "Household not found"}, 404, _CORS_HEADERS
+
+    household_ref.update({f"permissions.{name}": value for name, value in changes.items()})
+    logger.info("Household %s permissions updated to %s by %s", household_id, changes, claims.get("email"))
+
+    response = {"ok": True}
+    if changes.get(PERMISSION_DDNS) is False:
+        response["ddns_cleanup"] = _release_ddns_best_effort(db, household_id)
+    return response, 200, _CORS_HEADERS
+
+
+def _ddns_provider_or_none(settings: ddns.DdnsSettings) -> ddns.DnsProvider | None:
+    """Builds the configured DNS provider, or None when DDNS is not configured.
+
+    Args:
+        settings: Loaded DDNS settings.
+
+    Returns:
+        The provider, or None if DDNS is disabled or misconfigured.
+    """
+    try:
+        return ddns.build_dns_provider(settings, os.environ.get("GCP_PROJECT_ID", ""))
+    except ddns.DdnsValidationError:
+        return None
+
+
+def _release_ddns_best_effort(db: firestore.Client, household_id: str) -> str:
+    """Releases a household's DDNS hostname, logging instead of raising on provider errors.
+
+    Args:
+        db: Authenticated Firestore client.
+        household_id: Household whose hostname is released.
+
+    Returns:
+        "done" on success, "failed" if the DNS provider rejected the deletion.
+    """
+    provider = _ddns_provider_or_none(ddns.load_settings())
+    try:
+        ddns.release_household_ddns(db, provider, household_id)
+    except ddns.DdnsProviderError as exc:
+        logger.error("Household %s: DDNS cleanup failed: %s", household_id, exc)
+        return "failed"
+    return "done"
+
+
+# CORS headers for update_ddns, which the SPA calls with GET and POST.
+_DDNS_CORS_HEADERS = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+}
+
+DDNS_ACTION_UPDATE = "update"
+DDNS_ACTION_RELEASE = "release"
+
+
+@dataclass(frozen=True)
+class DdnsCaller:
+    """An authenticated caller of `update_ddns`.
+
+    Attributes:
+        household_id: Household the request acts on.
+        source: ddns.SOURCE_CLIENT (ingest API key) or ddns.SOURCE_WEB (Firebase user).
+        can_manage: Whether the caller may rename or release the hostname
+            (owner/admin web users; never the client).
+        is_super_admin: Whether the caller is the platform super-admin,
+            who may use reserved labels.
+    """
+
+    household_id: str
+    source: str
+    can_manage: bool
+    is_super_admin: bool
+
+
+def _authenticate_ddns_caller(db: firestore.Client, request) -> tuple[DdnsCaller | None, tuple | None]:
+    """Authenticates an `update_ddns` request by API key or Firebase ID token.
+
+    The Rust client sends `Authorization: ApiKey <key>` (the household's
+    ingest key, resolved exactly like ingest.py does). The SPA sends
+    `Authorization: Bearer <Firebase ID token>` plus `household_id` (query
+    string on GET, JSON body on POST); its membership is always revalidated.
+
+    Args:
+        db: Authenticated Firestore client.
+        request: HTTP request object.
+
+    Returns:
+        (caller, None) on success, or (None, (body, status)) on failure.
+    """
+    api_key = _extract_api_key(request)
+    if api_key is not None:
+        household_id = _resolve_household_id(db, api_key)
+        if household_id is None:
+            return None, ({"error": "Invalid or revoked API key"}, 401)
+        return DdnsCaller(household_id, ddns.SOURCE_CLIENT, can_manage=False, is_super_admin=False), None
+
+    claims = _verify_firebase_token(request)
+    if claims is None:
+        return None, ({"error": "Unauthorized"}, 401)
+
+    if request.method == "GET":
+        household_id = request.args.get("household_id")
+    else:
+        household_id = _json_object_body(request).get("household_id")
+    role = _get_member_role(db, household_id, claims.get("sub"), claims.get("email")) if household_id else None
+    if role is None:
+        return None, ({"error": "Forbidden"}, 403)
+
+    is_super_admin = bool(SUPER_ADMIN_EMAIL) and claims.get("email") == SUPER_ADMIN_EMAIL
+    return DdnsCaller(household_id, ddns.SOURCE_WEB, role in _MANAGE_ROLES, is_super_admin), None
+
+
+def _split_caller_ip(raw_ip: str) -> tuple[str | None, str | None]:
+    """Classifies the caller's IP as (ipv4, ipv6).
+
+    Args:
+        raw_ip: IP string as resolved by `_resolve_caller_ip`.
+
+    Returns:
+        (ip, None) for IPv4, (None, ip) for IPv6, (None, None) when empty.
+    """
+    cleaned = (raw_ip or "").strip()
+    if not cleaned:
+        return None, None
+    return (None, cleaned) if ":" in cleaned else (cleaned, None)
+
+
+def _ddns_update(db: firestore.Client, request, caller: DdnsCaller, payload: dict) -> tuple[dict, int]:
+    """Handles `update_ddns`'s "update" action.
+
+    Only owner/admin web users may set `subdomain`; the client only reports
+    IPs. `use_caller_ip: true` takes the IP the request came from, which lets
+    the SPA point the hostname at the device it is open on.
+
+    Args:
+        db: Authenticated Firestore client.
+        request: HTTP request object (for the caller's IP).
+        caller: The authenticated caller.
+        payload: Decoded JSON body.
+
+    Returns:
+        A (body, status) tuple.
+    """
+    subdomain = payload.get("subdomain")
+    if subdomain is not None and not caller.can_manage:
+        return {"error": "Forbidden"}, 403
+
+    ipv4, ipv6 = payload.get("ipv4"), payload.get("ipv6")
+    if payload.get("use_caller_ip") is True and not ipv4 and not ipv6:
+        ipv4, ipv6 = _split_caller_ip(_resolve_caller_ip(request))
+
+    settings = ddns.load_settings()
+    try:
+        provider = ddns.build_dns_provider(settings, os.environ.get("GCP_PROJECT_ID", ""))
+        result = ddns.sync_household_record(
+            db, provider, settings, caller.household_id, subdomain, ipv4, ipv6,
+            source=caller.source, exempt_from_reserved=caller.is_super_admin,
+        )
+    except ddns.DdnsValidationError as exc:
+        return {"error": str(exc)}, 400
+    except ddns.DdnsConflictError as exc:
+        return {"error": str(exc)}, 409
+    except ddns.DdnsProviderError as exc:
+        logger.error("Household %s: DDNS provider error: %s", caller.household_id, exc)
+        return {"error": "DNS provider error"}, 502
+    return result, 200
+
+
+@functions_framework.http
+def update_ddns(request) -> tuple:
+    """Reads or updates a household's DDNS hostname (ADR 0012).
+
+    Requires the household to hold PERMISSION_DDNS. Authenticated either by
+    the household's ingest API key (Rust client) or by a member's Firebase
+    ID token (SPA); see `_authenticate_ddns_caller`.
+
+    - GET: non-sensitive status, also used by the client as its remote
+      configuration (`enabled`, `interval_minutes`, last known IPs).
+    - POST `{"action": "update", "ipv4"?, "ipv6"?, "use_caller_ip"?, "subdomain"?}`:
+      validates and syncs the A/AAAA records, writing only on change.
+    - POST `{"action": "release"}` (owner/admin only): deletes the hostname.
+
+    Args:
+        request: HTTP request object provided by Cloud Functions runtime.
+
+    Returns:
+        A tuple of (response_body, http_status_code, headers).
+    """
+    if request.method == "OPTIONS":
+        return "", 204, _DDNS_CORS_HEADERS
+    if request.method not in ("GET", "POST"):
+        return {"error": "Method not allowed"}, 405, _DDNS_CORS_HEADERS
+
+    db = _get_firestore_client()
+    caller, auth_error = _authenticate_ddns_caller(db, request)
+    if auth_error is not None:
+        return (*auth_error, _DDNS_CORS_HEADERS)
+    if not _household_has_permission(db, caller.household_id, PERMISSION_DDNS):
+        return {"error": "DDNS not permitted"}, 403, _DDNS_CORS_HEADERS
+
+    if request.method == "GET":
+        status = ddns.get_status(db, caller.household_id, ddns.load_settings())
+        return {**status, "can_manage": caller.can_manage}, 200, _DDNS_CORS_HEADERS
+
+    payload = _json_object_body(request)
+    action = payload.get("action", DDNS_ACTION_UPDATE)
+    if action == DDNS_ACTION_UPDATE:
+        return (*_ddns_update(db, request, caller, payload), _DDNS_CORS_HEADERS)
+    if action == DDNS_ACTION_RELEASE:
+        if not caller.can_manage:
+            return {"error": "Forbidden"}, 403, _DDNS_CORS_HEADERS
+        if _release_ddns_best_effort(db, caller.household_id) == "failed":
+            return {"error": "DNS provider error"}, 502, _DDNS_CORS_HEADERS
+        return {"ok": True}, 200, _DDNS_CORS_HEADERS
+    return {"error": "Unknown action"}, 400, _DDNS_CORS_HEADERS

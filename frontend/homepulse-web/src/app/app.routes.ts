@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 import { authGuard } from './core/auth.guard';
+import { ddnsGuard } from './core/ddns.guard';
 import { householdGuard } from './core/household.guard';
 import { superAdminGuard } from './core/super-admin.guard';
 
@@ -46,6 +47,11 @@ export const routes: Routes = [
     loadComponent: () =>
       import('./features/client/client.component').then((m) => m.ClientComponent),
     canActivate: [authGuard, householdGuard],
+  },
+  {
+    path: 'ddns',
+    loadComponent: () => import('./features/ddns/ddns.component').then((m) => m.DdnsComponent),
+    canActivate: [authGuard, householdGuard, ddnsGuard],
   },
   {
     path: 'preferences',
