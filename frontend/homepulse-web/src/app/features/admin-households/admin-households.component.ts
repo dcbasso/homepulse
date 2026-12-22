@@ -5,7 +5,7 @@ import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
-import { MatSlideToggleModule } from '@angular/material/slide-toggle';
+import { MatSlideToggleChange, MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { NavbarComponent } from '../../shared/navbar/navbar.component';
@@ -98,7 +98,7 @@ import { AdminHouseholdsDataService, HouseholdSummary } from './admin-households
                   <mat-slide-toggle
                     [checked]="household.permissions.email_alerts === true"
                     [disabled]="updatingPermissionsId() === household.id"
-                    (change)="setEmailAlerts(household, $event.checked)"
+                    (change)="setEmailAlerts(household, $event)"
                   >
                     {{ 'ADMIN_HOUSEHOLDS.PERMISSION_EMAIL_ALERTS' | translate }}
                   </mat-slide-toggle>
@@ -305,19 +305,20 @@ export class AdminHouseholdsComponent {
    * unaffected.
    *
    * @param household - Household row whose toggle changed.
-   * @param enabled - New value of the permission.
+   * @param change - The toggle's change event, used to flip it back on
+   *   failure (its bound value did not change, so Angular would not).
    */
-  setEmailAlerts(household: HouseholdSummary, enabled: boolean): void {
+  setEmailAlerts(household: HouseholdSummary, change: MatSlideToggleChange): void {
     this.updatingPermissionsId.set(household.id);
     this.adminHouseholdsDataService
-      .setHouseholdPermissions(household.id, { email_alerts: enabled })
+      .setHouseholdPermissions(household.id, { email_alerts: change.checked })
       .then(() => {
         this.snackBar.open(this.translate.instant('ADMIN_HOUSEHOLDS.PERMISSIONS_UPDATE_SUCCESS'), '', { duration: 3000 });
         this.refresh();
       })
       .catch(() => {
+        change.source.checked = !change.checked;
         this.snackBar.open(this.translate.instant('ADMIN_HOUSEHOLDS.PERMISSIONS_UPDATE_ERROR'), '', { duration: 3000 });
-        this.refresh();
       })
       .finally(() => this.updatingPermissionsId.set(null));
   }
