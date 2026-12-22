@@ -61,16 +61,6 @@ export class DdnsDataService {
   }
 
   /**
-   * Sets how often the household's client checks its public IP.
-   *
-   * @param intervalMinutes - One of the status's `allowed_interval_minutes`.
-   * @throws Error when the request is rejected (e.g. 400 for a value not allowed).
-   */
-  async setInterval(intervalMinutes: number): Promise<void> {
-    await this.post({ action: 'set_interval', interval_minutes: intervalMinutes });
-  }
-
-  /**
    * Deletes the household's hostname, its DNS records and its history.
    *
    * @throws Error when the request is rejected.

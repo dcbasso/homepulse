@@ -44,11 +44,10 @@ _ACTIVE_PROVIDERS = {PROVIDER_CLOUDFLARE, PROVIDER_GCP}
 RECORD_TYPE_IPV4 = "A"
 RECORD_TYPE_IPV6 = "AAAA"
 
-# Check intervals a household may choose on the DDNS screen; the deploy-time
-# DDNS_INTERVAL_MINUTES (default 30) applies until it picks one.
-ALLOWED_INTERVAL_MINUTES: tuple[int, ...] = (5, 10, 15, 20, 25, 30, 40, 50, 60, 90, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660, 720)
-DEFAULT_INTERVAL_MINUTES = 30
-DEFAULT_TTL = 300
+# Check interval sent to clients 0.2.0/0.2.1, which run their own IP lookup
+# loop. Clients 0.2.2+ reuse the heartbeat's once-a-minute lookup and ignore it.
+LEGACY_CLIENT_INTERVAL_MINUTES = 5
+DEFAULT_TTL = 60
 MIN_TTL = 60
 MAX_TTL = 86400
 HTTP_TIMEOUT_SECONDS = 15
@@ -114,7 +113,6 @@ class DdnsSettings:
         provider: "none", "cloudflare" or "gcp".
         base_domain: Apex domain under which household hostnames live.
         ttl: DNS record TTL in seconds, clamped to [MIN_TTL, MAX_TTL].
-        interval_minutes: Check interval the client is told to use.
         reserved_subdomains: Labels households may not claim.
         cloudflare_zone_id: Cloudflare zone ID (provider "cloudflare").
         cloudflare_api_token: Cloudflare token with DNS edit rights; never logged or returned.
@@ -125,7 +123,6 @@ class DdnsSettings:
     provider: str = PROVIDER_NONE
     base_domain: str = ""
     ttl: int = DEFAULT_TTL
-    interval_minutes: int = DEFAULT_INTERVAL_MINUTES
     reserved_subdomains: tuple[str, ...] = DEFAULT_RESERVED_SUBDOMAINS
     cloudflare_zone_id: str = ""
     cloudflare_api_token: str = ""
@@ -153,7 +150,6 @@ def load_settings(env: Mapping[str, str] | None = None) -> DdnsSettings:
         provider=env.get("DDNS_PROVIDER", PROVIDER_NONE).strip().lower(),
         base_domain=env.get("DDNS_BASE_DOMAIN", "").strip().lower().strip("."),
         ttl=_clamp_ttl(env.get("DDNS_TTL")),
-        interval_minutes=normalize_interval_minutes(env.get("DDNS_INTERVAL_MINUTES")),
         reserved_subdomains=tuple(dict.fromkeys([*DEFAULT_RESERVED_SUBDOMAINS, *filter(None, extra_reserved)])),
         cloudflare_zone_id=env.get("CLOUDFLARE_ZONE_ID", "").strip(),
         cloudflare_api_token=env.get("CLOUDFLARE_API_TOKEN", "").strip(),
@@ -175,22 +171,6 @@ def _clamp_ttl(value: Any) -> int:
         return max(MIN_TTL, min(MAX_TTL, int(value)))
     except (TypeError, ValueError):
         return DEFAULT_TTL
-
-
-def normalize_interval_minutes(value: Any) -> int:
-    """Normalizes a configured interval to one of ALLOWED_INTERVAL_MINUTES.
-
-    Args:
-        value: Raw interval value.
-
-    Returns:
-        The interval if allowed, else DEFAULT_INTERVAL_MINUTES.
-    """
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError):
-        return DEFAULT_INTERVAL_MINUTES
-    return parsed if parsed in ALLOWED_INTERVAL_MINUTES else DEFAULT_INTERVAL_MINUTES
 
 
 class DnsProvider(ABC):
@@ -493,65 +473,11 @@ def _subdomain_ref(db: Any, subdomain: str) -> Any:
     return db.collection(COLLECTION_DDNS_SUBDOMAINS).document(subdomain)
 
 
-def validate_interval_minutes(value: Any) -> int:
-    """Validates a household-chosen check interval.
-
-    Args:
-        value: Raw interval from the request.
-
-    Returns:
-        The interval, as an int.
-
-    Raises:
-        DdnsValidationError: If the value is not one of ALLOWED_INTERVAL_MINUTES.
-    """
-    if isinstance(value, bool) or not isinstance(value, int) or value not in ALLOWED_INTERVAL_MINUTES:
-        raise DdnsValidationError(f"Interval must be one of {list(ALLOWED_INTERVAL_MINUTES)} minutes.")
-    return value
-
-
-def _effective_interval_minutes(record: Mapping[str, Any], settings: DdnsSettings) -> int:
-    """Returns the household's chosen interval, or the deploy-time default.
-
-    Args:
-        record: The household's DDNS record (may be empty).
-        settings: Loaded DDNS settings.
-
-    Returns:
-        The interval the client should use, in minutes.
-    """
-    chosen = record.get("interval_minutes")
-    return chosen if chosen in ALLOWED_INTERVAL_MINUTES else settings.interval_minutes
-
-
-def set_interval_minutes(db: Any, household_id: str, interval_minutes: Any) -> int:
-    """Stores the household's DDNS check interval.
-
-    Kept in the household's DDNS record, so releasing the hostname (or
-    revoking the `ddns` permission) resets it to the default.
-
-    Args:
-        db: Firestore client.
-        household_id: Household to update.
-        interval_minutes: Raw interval from the request.
-
-    Returns:
-        The stored interval.
-
-    Raises:
-        DdnsValidationError: If the interval is not allowed.
-    """
-    interval = validate_interval_minutes(interval_minutes)
-    _record_ref(db, household_id).set({"interval_minutes": interval}, merge=True)
-    logger.info("DDNS interval for household %s set to %d minutes", household_id, interval)
-    return interval
-
-
 def get_status(db: Any, household_id: str, settings: DdnsSettings) -> dict[str, Any]:
     """Builds the non-sensitive DDNS status of a household.
 
     Never includes provider credentials. Also serves as the client's remote
-    configuration (`enabled`, `interval_minutes`, known IPs).
+    configuration (`enabled`, hostname, known IPs).
 
     Args:
         db: Firestore client.
@@ -566,8 +492,7 @@ def get_status(db: Any, household_id: str, settings: DdnsSettings) -> dict[str, 
     return {
         "enabled": settings.active,
         "base_domain": settings.base_domain,
-        "interval_minutes": _effective_interval_minutes(record, settings),
-        "allowed_interval_minutes": list(ALLOWED_INTERVAL_MINUTES),
+        "interval_minutes": LEGACY_CLIENT_INTERVAL_MINUTES,
         "subdomain": record.get("subdomain", ""),
         "fqdn": record.get("fqdn", ""),
         "ipv4": record.get("ipv4"),
@@ -732,7 +657,7 @@ def sync_household_record(
         "ok": True,
         "status": status,
         "enabled": settings.active,
-        "interval_minutes": _effective_interval_minutes(existing, settings),
+        "interval_minutes": LEGACY_CLIENT_INTERVAL_MINUTES,
         "subdomain": target_subdomain,
         "fqdn": target_fqdn,
         "ipv4": effective_v4,

@@ -21,7 +21,6 @@ locals {
     DDNS_PROVIDER            = var.ddns_provider
     DDNS_BASE_DOMAIN         = var.ddns_base_domain
     DDNS_TTL                 = tostring(var.ddns_ttl)
-    DDNS_INTERVAL_MINUTES    = tostring(var.ddns_interval_minutes)
     DDNS_RESERVED_SUBDOMAINS = join(",", var.ddns_reserved_subdomains)
     CLOUDFLARE_ZONE_ID       = var.ddns_cloudflare_zone_id
     CLOUDFLARE_PROXIED       = tostring(var.ddns_cloudflare_proxied)

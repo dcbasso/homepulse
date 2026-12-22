@@ -9,6 +9,7 @@ use clap::Parser;
 use config::Config;
 use std::path::PathBuf;
 use std::time::Duration;
+use tokio::sync::watch;
 use tokio::time::interval;
 use tracing::{error, info};
 
@@ -39,9 +40,10 @@ async fn main() -> Result<()> {
     let args = Args::parse();
     let cfg = Config::load(&args.config)?;
 
-    let heartbeat_task = run_heartbeat_loop(cfg.clone());
+    let (observed_ips_tx, observed_ips_rx) = watch::channel(ddns::ObservedIps::default());
+    let heartbeat_task = run_heartbeat_loop(cfg.clone(), observed_ips_tx);
     let speedtest_task = run_speedtest_loop(cfg.clone());
-    let ddns_task = ddns::run_ddns_loop(cfg);
+    let ddns_task = ddns::run_ddns_loop(cfg, observed_ips_rx);
 
     tokio::join!(heartbeat_task, speedtest_task, ddns_task);
     Ok(())
@@ -50,32 +52,45 @@ async fn main() -> Result<()> {
 /// Runs the liveness heartbeat loop forever, ticking every
 /// `cfg.heartbeat.interval_minutes` minutes.
 ///
-/// Each tick resolves the public IPs (see [`resolve_external_ips`]) and posts a
-/// heartbeat to the Ingest API, authenticated with the household's API key.
-/// Any failure is logged and the loop continues to the next tick rather than
-/// aborting the process.
+/// Each tick resolves the public IPs (see [`resolve_external_ips`]), shares
+/// them with the DDNS loop through `observed_ips`, and posts a heartbeat to
+/// the Ingest API, authenticated with the household's API key. Any failure is
+/// logged and the loop continues to the next tick rather than aborting the
+/// process.
 ///
 /// # Arguments
 /// * `cfg` - Full application configuration.
-async fn run_heartbeat_loop(cfg: Config) {
+/// * `observed_ips` - Channel that hands each tick's IPs to the DDNS loop.
+async fn run_heartbeat_loop(cfg: Config, observed_ips: watch::Sender<ddns::ObservedIps>) {
     let period = Duration::from_secs(cfg.heartbeat.interval_minutes * SECONDS_PER_MINUTE);
     let mut ticker = interval(period);
 
     loop {
         ticker.tick().await;
-        if let Err(e) = run_heartbeat_once(&cfg).await {
+        if let Err(e) = run_heartbeat_once(&cfg, &observed_ips).await {
             error!("Heartbeat tick failed: {:?}", e);
         }
     }
 }
 
-/// Performs a single heartbeat tick: resolve public IP, post to the Ingest API.
+/// Performs a single heartbeat tick: resolve public IP, share it with the
+/// DDNS loop, post to the Ingest API.
+///
+/// # Arguments
+/// * `cfg` - Full application configuration.
+/// * `observed_ips` - Channel that hands the resolved IPs to the DDNS loop.
 ///
 /// # Errors
 /// Returns an error if the Ingest API call fails. A failed IP lookup does
 /// not cause an error; `None` is passed through instead.
-async fn run_heartbeat_once(cfg: &Config) -> Result<()> {
+async fn run_heartbeat_once(cfg: &Config, observed_ips: &watch::Sender<ddns::ObservedIps>) -> Result<()> {
     let (external_ip_v4, external_ip_v6) = resolve_external_ips(&cfg.heartbeat.whoami_url).await;
+    // `send_replace` notifies the DDNS loop on every tick, even with unchanged
+    // IPs, so a failed DNS update is retried on the next heartbeat.
+    observed_ips.send_replace(ddns::ObservedIps {
+        ipv4: external_ip_v4.clone(),
+        ipv6: external_ip_v6.clone(),
+    });
 
     ingest::append_heartbeat(
         &cfg.ingest,

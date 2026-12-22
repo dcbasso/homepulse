@@ -85,19 +85,8 @@ variable "ddns_gcp_managed_zone" {
 
 variable "ddns_ttl" {
   type        = number
-  default     = 300
+  default     = 60
   description = "TTL, in seconds, of DDNS records (clamped to 60..86400 by the function)."
-}
-
-variable "ddns_interval_minutes" {
-  type        = number
-  default     = 30
-  description = "Default for how often the client checks its public IP for DDNS, used until a household picks its own interval on the DDNS screen. One of 5, 10, 15, 20, 25, 30, 40, 50, 60, 90, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660, 720."
-
-  validation {
-    condition     = contains([5, 10, 15, 20, 25, 30, 40, 50, 60, 90, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660, 720], var.ddns_interval_minutes)
-    error_message = "ddns_interval_minutes must be one of 5, 10, 15, 20, 25, 30, 40, 50, 60, 90, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660, 720."
-  }
 }
 
 variable "ddns_reserved_subdomains" {

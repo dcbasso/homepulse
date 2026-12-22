@@ -1617,7 +1617,6 @@ _DDNS_CORS_HEADERS = {
 
 DDNS_ACTION_UPDATE = "update"
 DDNS_ACTION_RELEASE = "release"
-DDNS_ACTION_SET_INTERVAL = "set_interval"
 
 
 @dataclass(frozen=True)
@@ -1733,26 +1732,6 @@ def _ddns_update(db: firestore.Client, request, caller: DdnsCaller, payload: dic
     return result, 200
 
 
-def _ddns_set_interval(db: firestore.Client, caller: DdnsCaller, payload: dict) -> tuple[dict, int]:
-    """Handles `update_ddns`'s "set_interval" action (owner/admin only).
-
-    Args:
-        db: Authenticated Firestore client.
-        caller: The authenticated caller.
-        payload: Decoded JSON body with `interval_minutes`.
-
-    Returns:
-        A (body, status) tuple.
-    """
-    if not caller.can_manage:
-        return {"error": "Forbidden"}, 403
-    try:
-        interval = ddns.set_interval_minutes(db, caller.household_id, payload.get("interval_minutes"))
-    except ddns.DdnsValidationError as exc:
-        return {"error": str(exc)}, 400
-    return {"ok": True, "interval_minutes": interval}, 200
-
-
 @functions_framework.http
 def update_ddns(request) -> tuple:
     """Reads or updates a household's DDNS hostname (ADR 0012).
@@ -1762,12 +1741,10 @@ def update_ddns(request) -> tuple:
     ID token (SPA); see `_authenticate_ddns_caller`.
 
     - GET: non-sensitive status, also used by the client as its remote
-      configuration (`enabled`, `interval_minutes`, last known IPs).
+      configuration (`enabled`, hostname, last known IPs).
     - POST `{"action": "update", "ipv4"?, "ipv6"?, "use_caller_ip"?, "subdomain"?}`:
       validates and syncs the A/AAAA records, writing only on change.
     - POST `{"action": "release"}` (owner/admin only): deletes the hostname.
-    - POST `{"action": "set_interval", "interval_minutes": n}` (owner/admin
-      only): sets how often the client checks its IP.
 
     Args:
         request: HTTP request object provided by Cloud Functions runtime.
@@ -1801,6 +1778,4 @@ def update_ddns(request) -> tuple:
         if _release_ddns_best_effort(db, caller.household_id) == "failed":
             return {"error": "DNS provider error"}, 502, _DDNS_CORS_HEADERS
         return {"ok": True}, 200, _DDNS_CORS_HEADERS
-    if action == DDNS_ACTION_SET_INTERVAL:
-        return (*_ddns_set_interval(db, caller, payload), _DDNS_CORS_HEADERS)
     return {"error": "Unknown action"}, 400, _DDNS_CORS_HEADERS

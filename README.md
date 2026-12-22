@@ -50,6 +50,7 @@ See the setup guide in each subproject:
 - [backend/homepulse-notification-server/function/](backend/homepulse-notification-server/function/) — Cloud Function deployment
 - [backend/homepulse-notification-server/terraform/](backend/homepulse-notification-server/terraform/) — GCP infra provisioning
 - [frontend/homepulse-web/](frontend/homepulse-web/) — Angular dashboard setup
+- [docs/ddns-cloudflare-setup.md](docs/ddns-cloudflare-setup.md) — optional per-household DDNS with Cloudflare
 
 ## Registering a New Household (Admin)
 

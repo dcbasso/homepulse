@@ -8,7 +8,6 @@ import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
-import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { NavbarComponent } from '../../shared/navbar/navbar.component';
@@ -28,14 +27,19 @@ const HTTP_BAD_REQUEST = 400;
 /** How long snack-bar messages stay visible, in milliseconds. */
 const SNACKBAR_DURATION_MS = 4000;
 
-/** Minutes in one hour; intervals that are whole hours are shown in hours. */
-const MINUTES_PER_HOUR = 60;
+/**
+ * Update time promised to users after an IP change, in minutes. The client
+ * actually notices a change within 1 minute (it follows the heartbeat) and
+ * records use a 60-second TTL; the promise leaves room for network hiccups.
+ */
+const DDNS_UPDATE_PROMISE_MINUTES = 5;
 
-/** Translation key and parameters that describe one check interval. */
-interface IntervalLabel {
-  key: string;
-  params: Record<string, number>;
-}
+/**
+ * How often the client re-reads its DDNS configuration, in minutes (the
+ * client's REMOTE_CONFIG_REFRESH_MINUTES). A newly saved hostname reaches the
+ * client within this time.
+ */
+const CLIENT_CONFIG_REFRESH_MINUTES = 60;
 
 /**
  * Formats a Firestore Timestamp as "dd/MM/yyyy HH:mm", like the other history screens.
@@ -65,7 +69,6 @@ function formatTimestamp(ts: Timestamp): string {
     MatFormFieldModule,
     MatIconModule,
     MatInputModule,
-    MatSelectModule,
     NavbarComponent,
     TranslatePipe,
   ],
@@ -102,6 +105,7 @@ function formatTimestamp(ts: Timestamp): string {
                   <dt>IPv4</dt><dd>{{ s.ipv4 || '—' }}</dd>
                   <dt>IPv6</dt><dd>{{ s.ipv6 || '—' }}</dd>
                 </dl>
+                <p class="muted small">{{ 'DDNS.UPDATE_PROMISE' | translate: { minutes: updatePromiseMinutes } }}</p>
               } @else {
                 <p class="muted">{{ 'DDNS.NO_HOSTNAME' | translate }}</p>
               }
@@ -122,7 +126,7 @@ function formatTimestamp(ts: Timestamp): string {
                   </button>
                 </form>
                 @if (!s.fqdn) {
-                  <p class="muted small">{{ 'DDNS.FIRST_SAVE_HINT' | translate }}</p>
+                  <p class="muted small">{{ 'DDNS.FIRST_SAVE_HINT' | translate: { minutes: configRefreshMinutes } }}</p>
                 }
 
                 @if (s.fqdn) {
@@ -145,38 +149,10 @@ function formatTimestamp(ts: Timestamp): string {
 
           <mat-card class="ddns-card">
             <mat-card-header>
-              <mat-card-title>{{ 'DDNS.INTERVAL_TITLE' | translate }}</mat-card-title>
-            </mat-card-header>
-            <mat-card-content>
-              <p class="muted">{{ 'DDNS.INTERVAL_HINT' | translate }}</p>
-              @if (s.can_manage) {
-                <mat-form-field appearance="outline" class="interval-field">
-                  <mat-label>{{ 'DDNS.INTERVAL_LABEL' | translate }}</mat-label>
-                  <mat-select
-                    [value]="s.interval_minutes"
-                    [disabled]="busy()"
-                    (selectionChange)="setInterval($event.value)"
-                  >
-                    @for (minutes of s.allowed_interval_minutes; track minutes) {
-                      @let option = intervalLabel(minutes);
-                      <mat-option [value]="minutes">{{ option.key | translate: option.params }}</mat-option>
-                    }
-                  </mat-select>
-                </mat-form-field>
-              } @else {
-                @let current = intervalLabel(s.interval_minutes);
-                <p>{{ current.key | translate: current.params }}</p>
-              }
-            </mat-card-content>
-          </mat-card>
-
-          <mat-card class="ddns-card">
-            <mat-card-header>
               <mat-card-title>{{ 'DDNS.CLIENT_SETUP' | translate }}</mat-card-title>
             </mat-card-header>
             <mat-card-content>
-              @let every = intervalLabel(s.interval_minutes);
-              <p class="muted">{{ 'DDNS.CLIENT_SETUP_HINT' | translate: { interval: (every.key | translate: every.params) } }}</p>
+              <p class="muted">{{ 'DDNS.CLIENT_SETUP_HINT' | translate: { minutes: updatePromiseMinutes } }}</p>
               <pre class="snippet">{{ clientSnippet }}</pre>
             </mat-card-content>
           </mat-card>
@@ -276,10 +252,6 @@ function formatTimestamp(ts: Timestamp): string {
       flex: 1 1 260px;
     }
 
-    .interval-field {
-      width: 220px;
-    }
-
     .actions {
       display: flex;
       gap: 0.75rem;
@@ -342,6 +314,12 @@ export class DdnsComponent {
   readonly history = toSignal(this.dataService.history(), { initialValue: [] as DdnsHistoryEntry[] });
 
   /** `ddns` section to add to the client's config.json. */
+  /** Update time promised after an IP change, shown in the hints. */
+  readonly updatePromiseMinutes = DDNS_UPDATE_PROMISE_MINUTES;
+
+  /** How soon a newly saved hostname reaches the client, shown in the first-save hint. */
+  readonly configRefreshMinutes = CLIENT_CONFIG_REFRESH_MINUTES;
+
   readonly clientSnippet = JSON.stringify(
     { ddns: { enabled: true, update_url: environment.ddnsFunctionUrl } },
     null,
@@ -373,32 +351,6 @@ export class DdnsComponent {
   /** Points the hostname at the public IP of the device this browser runs on. */
   pointToThisDevice(): void {
     this.run(() => this.dataService.pointToThisDevice(), 'DDNS.POINT_HERE_SUCCESS');
-  }
-
-  /**
-   * Describes a check interval in the largest whole unit: hours when it is a
-   * whole number of hours, minutes otherwise.
-   *
-   * @param minutes - Interval in minutes.
-   * @returns Translation key and parameters for the interval's label.
-   */
-  intervalLabel(minutes: number): IntervalLabel {
-    if (minutes === MINUTES_PER_HOUR) {
-      return { key: 'DDNS.INTERVAL_OPTION_ONE_HOUR', params: {} };
-    }
-    if (minutes % MINUTES_PER_HOUR === 0) {
-      return { key: 'DDNS.INTERVAL_OPTION_HOURS', params: { hours: minutes / MINUTES_PER_HOUR } };
-    }
-    return { key: 'DDNS.INTERVAL_OPTION', params: { minutes } };
-  }
-
-  /**
-   * Saves the IP check interval chosen in the select.
-   *
-   * @param intervalMinutes - Interval chosen, in minutes.
-   */
-  setInterval(intervalMinutes: number): void {
-    this.run(() => this.dataService.setInterval(intervalMinutes), 'DDNS.INTERVAL_SUCCESS');
   }
 
   /**

@@ -9,10 +9,6 @@ export interface DdnsStatus {
   enabled: boolean;
   /** Domain the household's hostname lives under, e.g. `example.com`. */
   base_domain: string;
-  /** How often the client checks its public IP, in minutes (household choice or platform default). */
-  interval_minutes: number;
-  /** Intervals, in minutes, an owner/admin may choose from. */
-  allowed_interval_minutes: number[];
   /** Chosen label, or an empty string before the first save. */
   subdomain: string;
   /** Full hostname, e.g. `myhome.example.com`, or an empty string. */
