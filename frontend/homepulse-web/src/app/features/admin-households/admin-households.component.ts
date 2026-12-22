@@ -5,6 +5,7 @@ import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { NavbarComponent } from '../../shared/navbar/navbar.component';
@@ -17,7 +18,8 @@ import { AdminHouseholdsDataService, HouseholdSummary } from './admin-households
  * creates a brand-new, private household owned solely by the invitee —
  * never shows or grants access to another household's private data
  * (speedtest results, incidents, IPs). There is no "members" concept
- * anymore: one household, one owner.
+ * anymore: one household, one owner. The super-admin also grants
+ * per-household permissions here (ADR 0011), e.g. email alerts.
  */
 @Component({
   selector: 'app-admin-households',
@@ -30,6 +32,7 @@ import { AdminHouseholdsDataService, HouseholdSummary } from './admin-households
     MatFormFieldModule,
     MatIconModule,
     MatInputModule,
+    MatSlideToggleModule,
     NavbarComponent,
     TranslatePipe,
   ],
@@ -91,6 +94,15 @@ import { AdminHouseholdsDataService, HouseholdSummary } from './admin-households
                     {{ (household.status === 'active' ? 'ADMIN_HOUSEHOLDS.DEACTIVATE' : 'ADMIN_HOUSEHOLDS.ACTIVATE') | translate }}
                   </button>
                 </div>
+                <div class="household-permissions">
+                  <mat-slide-toggle
+                    [checked]="household.permissions.email_alerts === true"
+                    [disabled]="updatingPermissionsId() === household.id"
+                    (change)="setEmailAlerts(household, $event.checked)"
+                  >
+                    {{ 'ADMIN_HOUSEHOLDS.PERMISSION_EMAIL_ALERTS' | translate }}
+                  </mat-slide-toggle>
+                </div>
               </div>
             }
           </mat-card-content>
@@ -145,6 +157,7 @@ import { AdminHouseholdsDataService, HouseholdSummary } from './admin-households
 
     .household-row {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       padding: 0.6rem 0;
@@ -176,6 +189,14 @@ import { AdminHouseholdsDataService, HouseholdSummary } from './admin-households
       align-items: center;
       gap: 0.6rem;
       flex-wrap: wrap;
+    }
+
+    .household-permissions {
+      flex-basis: 100%;
+      display: flex;
+      gap: 1rem;
+      flex-wrap: wrap;
+      font-size: 0.875rem;
     }
 
     .api-key-count {
@@ -219,6 +240,9 @@ export class AdminHouseholdsComponent {
 
   /** Id of the household currently being activated/deactivated, or null when none is. */
   updatingStatusId = signal<string | null>(null);
+
+  /** Id of the household whose permissions are being saved, or null when none is. */
+  updatingPermissionsId = signal<string | null>(null);
 
   readonly inviteForm = this.fb.group({
     email: ['', [Validators.required, Validators.email]],
@@ -272,6 +296,30 @@ export class AdminHouseholdsComponent {
       })
       .catch(() => this.snackBar.open(this.translate.instant('ADMIN_HOUSEHOLDS.STATUS_UPDATE_ERROR'), '', { duration: 3000 }))
       .finally(() => this.updatingStatusId.set(null));
+  }
+
+  /**
+   * Grants or revokes a household's email-alerts permission (ADR 0011).
+   * Without it the household cannot receive or test-send email alerts,
+   * which go out through the platform owner's Gmail account; Telegram is
+   * unaffected.
+   *
+   * @param household - Household row whose toggle changed.
+   * @param enabled - New value of the permission.
+   */
+  setEmailAlerts(household: HouseholdSummary, enabled: boolean): void {
+    this.updatingPermissionsId.set(household.id);
+    this.adminHouseholdsDataService
+      .setHouseholdPermissions(household.id, { email_alerts: enabled })
+      .then(() => {
+        this.snackBar.open(this.translate.instant('ADMIN_HOUSEHOLDS.PERMISSIONS_UPDATE_SUCCESS'), '', { duration: 3000 });
+        this.refresh();
+      })
+      .catch(() => {
+        this.snackBar.open(this.translate.instant('ADMIN_HOUSEHOLDS.PERMISSIONS_UPDATE_ERROR'), '', { duration: 3000 });
+        this.refresh();
+      })
+      .finally(() => this.updatingPermissionsId.set(null));
   }
 
   /**

@@ -14,12 +14,24 @@ export interface HouseholdMember {
   role: HouseholdRole;
 }
 
+/**
+ * Features the platform super-admin has granted a household (ADR 0011),
+ * stored in `households/{id}.permissions`. Every permission defaults to off:
+ * a missing key means "not granted". Members cannot change these — only the
+ * `set-household-permissions` Cloud Function writes them.
+ */
+export interface HouseholdPermissions {
+  /** Allows email alerts and test emails, which are sent through the platform owner's Gmail account. */
+  email_alerts?: boolean;
+}
+
 /** Firestore document schema for `households/{id}`. */
 export interface Household {
   name: string;
   status: string;
   /** SHA-256 hashes (plus metadata) of issued ingest API keys — never the raw key. */
   api_keys?: unknown[];
+  permissions?: HouseholdPermissions;
 }
 
 /** A household the signed-in user belongs to, with their role in it. */
@@ -28,4 +40,5 @@ export interface HouseholdMembership {
   name: string;
   role: HouseholdRole;
   status: string;
+  permissions: HouseholdPermissions;
 }

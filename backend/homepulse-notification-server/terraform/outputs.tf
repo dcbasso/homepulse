@@ -36,3 +36,8 @@ output "set_household_status_url" {
   description = "Public URL of the set-household-status Cloud Function. Copy into the frontend's environment.ts/environment.prod.ts as setHouseholdStatusFunctionUrl."
   value       = google_cloudfunctions2_function.set_household_status.service_config[0].uri
 }
+
+output "set_household_permissions_url" {
+  description = "Public URL of the set-household-permissions Cloud Function. Copy into the frontend's environment.ts/environment.prod.ts as setHouseholdPermissionsFunctionUrl."
+  value       = google_cloudfunctions2_function.set_household_permissions.service_config[0].uri
+}

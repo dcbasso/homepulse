@@ -169,7 +169,8 @@
         "TEST_SEND": "Probar envío",
         "TEST_SEND_NO_RECIPIENTS": "Agrega un destinatario para probar",
         "TEST_SEND_SUCCESS": "Prueba enviada a {{count}} destinatario(s)",
-        "TEST_SEND_ERROR": "Error al enviar la prueba"
+        "TEST_SEND_ERROR": "Error al enviar la prueba",
+        "EMAIL_NOT_PERMITTED": "Las alertas por correo no están habilitadas para este hogar. Pide al administrador de la plataforma que las active — las alertas por Telegram siguen funcionando con normalidad."
     },
     "ADMIN_HOUSEHOLDS": {
         "TITLE": "Todos los hogares",
@@ -185,7 +186,10 @@
         "DEACTIVATE": "Desactivar",
         "CONFIRM_DEACTIVATE": "¿Desactivar \"{{name}}\"? Su dueño ya no podrá iniciar sesión y su cliente dejará de enviar datos. Esto se puede revertir después.",
         "STATUS_UPDATE_SUCCESS": "Estado del hogar actualizado",
-        "STATUS_UPDATE_ERROR": "No se pudo actualizar el estado. Inténtalo de nuevo."
+        "STATUS_UPDATE_ERROR": "No se pudo actualizar el estado. Inténtalo de nuevo.",
+        "PERMISSION_EMAIL_ALERTS": "Alertas por correo",
+        "PERMISSIONS_UPDATE_SUCCESS": "Permisos actualizados",
+        "PERMISSIONS_UPDATE_ERROR": "No se pudieron actualizar los permisos. Inténtalo de nuevo."
     },
     "CLIENT": {
         "TITLE": "Cliente de monitoreo",

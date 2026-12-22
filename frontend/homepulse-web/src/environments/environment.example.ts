@@ -6,6 +6,7 @@ export const environment = {
   issueApiKeyFunctionUrl: 'https://REGION-YOUR_PROJECT_ID.cloudfunctions.net/issue-api-key',
   listHouseholdsFunctionUrl: 'https://REGION-YOUR_PROJECT_ID.cloudfunctions.net/list-households',
   setHouseholdStatusFunctionUrl: 'https://REGION-YOUR_PROJECT_ID.cloudfunctions.net/set-household-status',
+  setHouseholdPermissionsFunctionUrl: 'https://REGION-YOUR_PROJECT_ID.cloudfunctions.net/set-household-permissions',
   firebase: {
     apiKey: 'YOUR_FIREBASE_API_KEY',
     authDomain: 'YOUR_PROJECT_ID.firebaseapp.com',

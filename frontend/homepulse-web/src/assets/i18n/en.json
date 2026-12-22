@@ -169,7 +169,8 @@
         "TEST_SEND": "Test send",
         "TEST_SEND_NO_RECIPIENTS": "Add a recipient to test",
         "TEST_SEND_SUCCESS": "Test sent to {{count}} recipient(s)",
-        "TEST_SEND_ERROR": "Test send failed"
+        "TEST_SEND_ERROR": "Test send failed",
+        "EMAIL_NOT_PERMITTED": "Email alerts are not enabled for this household. Ask the platform administrator to enable them — Telegram alerts keep working as usual."
     },
     "ADMIN_HOUSEHOLDS": {
         "TITLE": "All households",
@@ -185,7 +186,10 @@
         "DEACTIVATE": "Deactivate",
         "CONFIRM_DEACTIVATE": "Deactivate \"{{name}}\"? Its owner will no longer be able to log in and its client will stop sending data. This can be reverted later.",
         "STATUS_UPDATE_SUCCESS": "Household status updated",
-        "STATUS_UPDATE_ERROR": "Could not update the status. Please try again."
+        "STATUS_UPDATE_ERROR": "Could not update the status. Please try again.",
+        "PERMISSION_EMAIL_ALERTS": "Email alerts",
+        "PERMISSIONS_UPDATE_SUCCESS": "Permissions updated",
+        "PERMISSIONS_UPDATE_ERROR": "Could not update permissions. Please try again."
     },
     "CLIENT": {
         "TITLE": "Monitoring client",

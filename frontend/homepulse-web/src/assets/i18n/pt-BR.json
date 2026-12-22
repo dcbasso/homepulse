@@ -169,7 +169,8 @@
         "TEST_SEND": "Testar envio",
         "TEST_SEND_NO_RECIPIENTS": "Adicione um destinatário para testar",
         "TEST_SEND_SUCCESS": "Teste enviado para {{count}} destinatário(s)",
-        "TEST_SEND_ERROR": "Falha ao enviar o teste"
+        "TEST_SEND_ERROR": "Falha ao enviar o teste",
+        "EMAIL_NOT_PERMITTED": "Alertas por e-mail não estão liberados para esta residência. Fale com o administrador da plataforma para ativá-los — os alertas pelo Telegram continuam funcionando normalmente."
     },
     "ADMIN_HOUSEHOLDS": {
         "TITLE": "Todas as residências",
@@ -185,7 +186,10 @@
         "DEACTIVATE": "Desativar",
         "CONFIRM_DEACTIVATE": "Desativar \"{{name}}\"? O dono não conseguirá mais fazer login e o client dessa residência deixará de enviar dados. Isso pode ser revertido depois.",
         "STATUS_UPDATE_SUCCESS": "Status da residência atualizado",
-        "STATUS_UPDATE_ERROR": "Não foi possível atualizar o status. Tente novamente."
+        "STATUS_UPDATE_ERROR": "Não foi possível atualizar o status. Tente novamente.",
+        "PERMISSION_EMAIL_ALERTS": "Alertas por e-mail",
+        "PERMISSIONS_UPDATE_SUCCESS": "Permissões atualizadas",
+        "PERMISSIONS_UPDATE_ERROR": "Não foi possível atualizar as permissões. Tente novamente."
     },
     "CLIENT": {
         "TITLE": "Cliente de monitoramento",
