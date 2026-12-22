@@ -16,7 +16,7 @@ import { environment } from '../../../environments/environment';
  * frontend's static assets before each deploy. Bump this constant whenever
  * that file is replaced with a newer build.
  */
-export const CLIENT_VERSION = '0.1.1';
+export const CLIENT_VERSION = '0.2.0';
 
 /** Path (relative to the site root) the Linux binary is served from. */
 const LINUX_DOWNLOAD_PATH = '/downloads/homepulse-client-linux-x86_64';
