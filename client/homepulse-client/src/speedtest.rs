@@ -20,6 +20,8 @@ struct RawResult {
     isp: Option<String>,
     server: RawServer,
     result: Option<RawResultLink>,
+    /// ISO-8601 UTC time at which Ookla ran the measurement (e.g. `2026-12-21T12:00:00Z`).
+    timestamp: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -62,6 +64,10 @@ pub struct SpeedtestResult {
     /// Public IPv6 address, resolved separately via the `whoami` endpoint.
     pub external_ip_v6: Option<String>,
     pub result_url: String,
+    /// ISO-8601 UTC time the measurement was taken, as reported by the Ookla
+    /// CLI. Sent to the Ingest API, which only trusts it within a small window
+    /// around its own clock and otherwise uses the server time.
+    pub measured_at: Option<String>,
 }
 
 /// Runs the `speedtest` CLI binary and returns the parsed measurement.
@@ -127,5 +133,6 @@ pub fn run(config: &SpeedtestConfig) -> Result<SpeedtestResult> {
         external_ip_v4: None,
         external_ip_v6: None,
         result_url: raw.result.and_then(|r| r.url).unwrap_or_default(),
+        measured_at: raw.timestamp,
     })
 }

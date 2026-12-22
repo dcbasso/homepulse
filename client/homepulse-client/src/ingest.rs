@@ -8,8 +8,10 @@ const UNKNOWN_IP: &str = "unknown";
 /// Sends a speedtest result to the `ingest-speedtest` Cloud Function.
 ///
 /// Authenticates with the household's API key instead of a GCP Service
-/// Account credential (ADR 0004). The server resolves the household and
-/// assigns the document timestamp; no `timestamp` field is sent.
+/// Account credential (ADR 0004). The server resolves the household from the
+/// key. The measurement time reported by Ookla is sent as `timestamp` when
+/// available; the server only trusts it within a small window around its
+/// own clock and otherwise uses the time of arrival.
 ///
 /// # Arguments
 /// * `config` - Ingest API connection settings (API key, speedtest endpoint URL).
@@ -28,7 +30,8 @@ pub async fn append_document(config: &IngestConfig, result: &SpeedtestResult) ->
         "isp": result.isp,
         "external_ip_v4": result.external_ip_v4.as_deref().unwrap_or(UNKNOWN_IP),
         "external_ip_v6": result.external_ip_v6.as_deref().unwrap_or(UNKNOWN_IP),
-        "result_url": result.result_url
+        "result_url": result.result_url,
+        "timestamp": result.measured_at
     });
 
     post(&config.speedtest_url, &config.api_key, &body).await
