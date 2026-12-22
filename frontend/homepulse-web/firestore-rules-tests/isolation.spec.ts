@@ -253,3 +253,56 @@ describe('membership write authorization', () => {
     );
   });
 });
+
+describe('household permissions (ADR 0011)', () => {
+  it('blocks an owner from granting their own household a permission', async () => {
+    await seedHouseholds();
+    const userA = testEnv.authenticatedContext(USER_A, { email: 'user-a@example.com' });
+    await assertFails(
+      userA.firestore().doc(`households/${HOUSE_A}`).update({ 'permissions.email_alerts': true }),
+    );
+    await assertFails(
+      userA.firestore().doc(`households/${HOUSE_A}`).set({ name: 'House A', permissions: { ddns: true } }),
+    );
+  });
+});
+
+describe('DDNS data (ADR 0012)', () => {
+  /** Seeds a DDNS record, history entry and platform-wide reservation for both households. */
+  async function seedDdns(): Promise<void> {
+    await seedHouseholds();
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      for (const house of [HOUSE_A, HOUSE_B]) {
+        await db.doc(`households/${house}/ddns/current`).set({ subdomain: house, fqdn: `${house}.example.com` });
+        await db.doc(`households/${house}/ddns_history/h-1`).set({ fqdn: `${house}.example.com` });
+        await db.doc(`ddns_subdomains/${house}`).set({ household_id: house });
+      }
+    });
+  }
+
+  it.each(['ddns/current', 'ddns_history/h-1'])('lets a member read their own household\'s %s', async (path) => {
+    await seedDdns();
+    const userA = testEnv.authenticatedContext(USER_A, { email: 'user-a@example.com' });
+    await assertSucceeds(userA.firestore().doc(`households/${HOUSE_A}/${path}`).get());
+  });
+
+  it.each(['ddns/current', 'ddns_history/h-1'])('blocks a member of house A from reading house B\'s %s', async (path) => {
+    await seedDdns();
+    const userA = testEnv.authenticatedContext(USER_A, { email: 'user-a@example.com' });
+    await assertFails(userA.firestore().doc(`households/${HOUSE_B}/${path}`).get());
+  });
+
+  it('blocks a member from writing their own household\'s DDNS record', async () => {
+    await seedDdns();
+    const userA = testEnv.authenticatedContext(USER_A, { email: 'user-a@example.com' });
+    await assertFails(userA.firestore().doc(`households/${HOUSE_A}/ddns/current`).set({ fqdn: 'evil.example.com' }));
+  });
+
+  it('blocks every client from reading or claiming subdomain reservations', async () => {
+    await seedDdns();
+    const userA = testEnv.authenticatedContext(USER_A, { email: 'user-a@example.com' });
+    await assertFails(userA.firestore().doc(`ddns_subdomains/${HOUSE_B}`).get());
+    await assertFails(userA.firestore().doc('ddns_subdomains/new-label').set({ household_id: HOUSE_A }));
+  });
+});

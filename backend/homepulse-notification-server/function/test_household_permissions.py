@@ -10,92 +10,10 @@ emulator or live project is needed.
 import pytest
 
 import main
+from fake_firestore import FakeDb
 
 SUPER_ADMIN = "admin@example.com"
 OWNER = "owner@example.com"
-
-
-class FakeSnapshot:
-    """Stand-in for a `firestore.DocumentSnapshot`."""
-
-    def __init__(self, reference: "FakeDocumentRef", data: dict | None):
-        self.reference = reference
-        self.id = reference.id
-        self.exists = data is not None
-        self._data = data
-
-    def to_dict(self) -> dict | None:
-        return None if self._data is None else dict(self._data)
-
-
-class FakeDocumentRef:
-    """Stand-in for a `firestore.DocumentReference` over a path-keyed dict."""
-
-    def __init__(self, store: dict, path: str):
-        self._store = store
-        self.path = path
-        self.id = path.rsplit("/", 1)[-1]
-
-    def get(self) -> FakeSnapshot:
-        return FakeSnapshot(self, self._store.get(self.path))
-
-    def collection(self, name: str) -> "FakeQuery":
-        return FakeQuery(self._store, f"{self.path}/{name}")
-
-    def set(self, data: dict, merge: bool = False) -> None:
-        base = dict(self._store.get(self.path) or {}) if merge else {}
-        base.update(data)
-        self._store[self.path] = base
-
-    def update(self, fields: dict) -> None:
-        data = self._store[self.path]
-        for dotted, value in fields.items():
-            target = data
-            *parents, leaf = dotted.split(".")
-            for parent in parents:
-                target = target.setdefault(parent, {})
-            target[leaf] = value
-
-
-class FakeQuery:
-    """Stand-in for a collection reference / query with equality filters."""
-
-    def __init__(self, store: dict, path: str, filters=(), max_results=None):
-        self._store = store
-        self._path = path
-        self._filters = filters
-        self._limit = max_results
-
-    def document(self, document_id: str) -> FakeDocumentRef:
-        return FakeDocumentRef(self._store, f"{self._path}/{document_id}")
-
-    def where(self, field: str, op: str, value) -> "FakeQuery":
-        assert op == "=="
-        return FakeQuery(self._store, self._path, self._filters + ((field, value),), self._limit)
-
-    def limit(self, count: int) -> "FakeQuery":
-        return FakeQuery(self._store, self._path, self._filters, count)
-
-    def stream(self):
-        prefix = self._path + "/"
-        matches = [
-            FakeSnapshot(FakeDocumentRef(self._store, path), data)
-            for path, data in sorted(self._store.items())
-            if path.startswith(prefix)
-            and "/" not in path[len(prefix):]
-            and all(data.get(field) == value for field, value in self._filters)
-        ]
-        return matches[: self._limit] if self._limit is not None else matches
-
-
-class FakeDb:
-    """Stand-in for `firestore.Client` backed by a `{path: data}` dict."""
-
-    def __init__(self, store: dict):
-        self.store = store
-
-    def collection(self, name: str) -> FakeQuery:
-        return FakeQuery(self.store, name)
 
 
 class FakeRequest:
@@ -301,4 +219,4 @@ def test_list_households_reports_permissions(admin_env, monkeypatch):
     monkeypatch.setattr(main, "_owner_emails_by_household", lambda _db: {"h1": OWNER})
     body, status, _ = main.list_households(FakeRequest(method="GET"))
     assert status == 200
-    assert body["households"][0]["permissions"] == {"email_alerts": False}
+    assert body["households"][0]["permissions"] == {"ddns": False, "email_alerts": False}

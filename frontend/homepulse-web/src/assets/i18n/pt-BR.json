@@ -27,7 +27,8 @@
         "PREFERENCES": "Preferências",
         "CLIENT": "Client",
         "HOUSEHOLD": "Residência",
-        "ADMIN_HOUSEHOLDS": "Residências"
+        "ADMIN_HOUSEHOLDS": "Residências",
+        "DDNS": "DDNS"
     },
     "PREFERENCES": {
         "TITLE": "Preferências",
@@ -189,7 +190,9 @@
         "STATUS_UPDATE_ERROR": "Não foi possível atualizar o status. Tente novamente.",
         "PERMISSION_EMAIL_ALERTS": "Alertas por e-mail",
         "PERMISSIONS_UPDATE_SUCCESS": "Permissões atualizadas",
-        "PERMISSIONS_UPDATE_ERROR": "Não foi possível atualizar as permissões. Tente novamente."
+        "PERMISSIONS_UPDATE_ERROR": "Não foi possível atualizar as permissões. Tente novamente.",
+        "PERMISSION_DDNS": "DDNS",
+        "CONFIRM_REVOKE_DDNS": "Remover o DDNS de \"{{name}}\"? O hostname e os registros DNS dessa residência serão apagados."
     },
     "CLIENT": {
         "TITLE": "Cliente de monitoramento",
@@ -239,5 +242,33 @@
         "AUTHOR_GITHUB": "GitHub",
         "AUTHOR_LINKEDIN": "LinkedIn",
         "AUTHOR_WEBSITE": "Site pessoal"
+    },
+    "DDNS": {
+        "TITLE": "DNS dinâmico (DDNS)",
+        "LOAD_ERROR": "Não foi possível carregar o DDNS. Tente novamente.",
+        "NOT_CONFIGURED": "O DDNS ainda não foi configurado nesta plataforma.",
+        "HOSTNAME": "Hostname",
+        "NO_HOSTNAME": "Nenhum hostname escolhido ainda.",
+        "SUBDOMAIN": "Nome",
+        "SUBDOMAIN_HINT": "Letras minúsculas, números e hífen (no meio).",
+        "SUBDOMAIN_INVALID": "Use de 1 a 63 letras minúsculas, números ou hífens no meio.",
+        "SAVE": "Salvar",
+        "FIRST_SAVE_HINT": "Ao salvar pela primeira vez, o hostname aponta para o IP deste dispositivo. O client corrige para o IP de casa na próxima verificação.",
+        "POINT_HERE": "Apontar para o IP deste dispositivo",
+        "RELEASE": "Remover hostname",
+        "READ_ONLY_HINT": "Só o dono ou um administrador da residência pode alterar o hostname.",
+        "CLIENT_SETUP": "Configuração do client",
+        "CLIENT_SETUP_HINT": "Adicione este trecho ao config.json do client. Ele usa a mesma chave de API e verifica o IP a cada {{minutes}} minutos, atualizando o DNS só quando o IP muda.",
+        "HISTORY": "Histórico de alterações",
+        "NO_HISTORY": "Nenhuma alteração registrada.",
+        "SOURCE_CLIENT": "client",
+        "SOURCE_WEB": "app",
+        "SAVE_SUCCESS": "Hostname salvo",
+        "POINT_HERE_SUCCESS": "Hostname apontado para este dispositivo",
+        "RELEASE_CONFIRM": "Remover {{fqdn}}? Os registros DNS e o histórico serão apagados.",
+        "RELEASE_SUCCESS": "Hostname removido",
+        "ERROR_TAKEN": "Esse nome já está em uso. Escolha outro.",
+        "ERROR_INVALID": "Nome inválido ou reservado.",
+        "ERROR": "Não foi possível atualizar o DDNS. Tente novamente."
     }
 }

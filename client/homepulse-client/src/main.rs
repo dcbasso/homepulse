@@ -1,4 +1,5 @@
 mod config;
+mod ddns;
 mod ingest;
 mod speedtest;
 mod whoami;
@@ -14,10 +15,15 @@ use tracing::{error, info};
 /// Number of seconds in a minute, used to convert configured intervals to [`Duration`]s.
 const SECONDS_PER_MINUTE: u64 = 60;
 
+/// Attempts per IP lookup provider for heartbeats and speedtests. Kept at one
+/// so a slow provider cannot delay the once-a-minute heartbeat; the next
+/// provider in the fallback chain is tried instead.
+const IP_LOOKUP_ATTEMPTS_PER_PROVIDER: u32 = 1;
+
 /// Command-line arguments for the homepulse client.
 #[derive(Parser, Debug)]
 #[command(name = "homepulse-client")]
-#[command(about = "Runs a liveness heartbeat loop and a speedtest loop, posting both to the Ingest API")]
+#[command(about = "Runs heartbeat, speedtest and optional DDNS loops, posting to the HomePulse API")]
 struct Args {
     /// Path to the config.json file.
     #[arg(short, long, default_value = "config.json")]
@@ -34,9 +40,10 @@ async fn main() -> Result<()> {
     let cfg = Config::load(&args.config)?;
 
     let heartbeat_task = run_heartbeat_loop(cfg.clone());
-    let speedtest_task = run_speedtest_loop(cfg);
+    let speedtest_task = run_speedtest_loop(cfg.clone());
+    let ddns_task = ddns::run_ddns_loop(cfg);
 
-    tokio::join!(heartbeat_task, speedtest_task);
+    tokio::join!(heartbeat_task, speedtest_task, ddns_task);
     Ok(())
 }
 
@@ -84,22 +91,22 @@ async fn run_heartbeat_once(cfg: &Config) -> Result<()> {
     Ok(())
 }
 
-/// Resolves the caller's public IPv4 and IPv6 addresses by calling the same
-/// `whoami` endpoint twice, forcing a different socket family each time
-/// (the endpoint's domain is dual-stack), logging a warning per family that
-/// fails instead of silently falling back to a placeholder.
+/// Resolves the caller's public IPv4 and IPv6 addresses, forcing a different
+/// socket family each time, through the fallback chain own `whoami` ->
+/// Cloudflare `icanhazip` -> `ipify`. Logs an error per family that fails on
+/// every provider instead of silently falling back to a placeholder.
 ///
 /// # Arguments
-/// * `whoami_url` - Dual-stack `whoami` endpoint URL.
+/// * `whoami_url` - Dual-stack `whoami` endpoint URL, tried first.
 async fn resolve_external_ips(whoami_url: &str) -> (Option<String>, Option<String>) {
-    let v4 = match whoami::fetch_external_ipv4(whoami_url).await {
+    let v4 = match whoami::fetch_external_ipv4_with_fallbacks(whoami_url, IP_LOOKUP_ATTEMPTS_PER_PROVIDER).await {
         Ok(ip) => Some(ip),
         Err(e) => {
             error!("Failed to resolve external IPv4: {:?}", e);
             None
         }
     };
-    let v6 = match whoami::fetch_external_ipv6(whoami_url).await {
+    let v6 = match whoami::fetch_external_ipv6_with_fallbacks(whoami_url, IP_LOOKUP_ATTEMPTS_PER_PROVIDER).await {
         Ok(ip) => Some(ip),
         Err(e) => {
             error!("Failed to resolve external IPv6: {:?}", e);

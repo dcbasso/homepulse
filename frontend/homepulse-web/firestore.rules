@@ -68,6 +68,18 @@ service cloud.firestore {
       match /monitor_config/{doc} {
         allow read, write: if isMember();
       }
+
+      // DDNS hostname state and change history (ADR 0012). Written only by
+      // the update-ddns Cloud Function (Admin SDK); members may read them.
+      // The platform-wide `ddns_subdomains` reservations and the household's
+      // `permissions` map are never client-writable.
+      match /ddns/{doc} {
+        allow read: if isMember();
+      }
+
+      match /ddns_history/{doc} {
+        allow read: if isMember();
+      }
     }
   }
 }

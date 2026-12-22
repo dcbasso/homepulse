@@ -35,6 +35,28 @@ key from step 1, and this deployment's Cloud Function URLs (from
 for `whoami_url`, `ingest_heartbeat_url`, `ingest_speedtest_url`). See
 `config.json.example` in this directory for the full shape.
 
+### Optional: Dynamic DNS
+
+If the platform administrator enabled DDNS for your household, the client can
+keep your hostname (`<name>.<domain>`) pointing at your home's public IP. Pick
+the hostname in the web app's **DDNS** screen, then add to `config.json`:
+
+```json
+"ddns": {
+  "enabled": true,
+  "update_url": "<update_ddns_url from terraform output>"
+}
+```
+
+The client authenticates with the same `ingest.api_key`; there is no extra
+credential. The check interval comes from the server. Optional fields:
+`default_interval_minutes` (used until the server answers, default 30) and
+`ip_retries` (attempts per IP lookup provider, default 2).
+
+Public IPs are looked up through `whoami` first, falling back to Cloudflare
+(`icanhazip.com`) and then `ipify.org` only if it fails — for heartbeats and
+speedtests too.
+
 ## 4. Install the systemd service
 
 ```bash

@@ -23,6 +23,8 @@ export interface HouseholdMember {
 export interface HouseholdPermissions {
   /** Allows email alerts and test emails, which are sent through the platform owner's Gmail account. */
   email_alerts?: boolean;
+  /** Allows a hostname under the platform owner's domain, kept pointing at the household's IP (ADR 0012). */
+  ddns?: boolean;
 }
 
 /** Firestore document schema for `households/{id}`. */

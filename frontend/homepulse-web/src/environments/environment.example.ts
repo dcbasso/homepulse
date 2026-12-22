@@ -7,6 +7,7 @@ export const environment = {
   listHouseholdsFunctionUrl: 'https://REGION-YOUR_PROJECT_ID.cloudfunctions.net/list-households',
   setHouseholdStatusFunctionUrl: 'https://REGION-YOUR_PROJECT_ID.cloudfunctions.net/set-household-status',
   setHouseholdPermissionsFunctionUrl: 'https://REGION-YOUR_PROJECT_ID.cloudfunctions.net/set-household-permissions',
+  ddnsFunctionUrl: 'https://REGION-YOUR_PROJECT_ID.cloudfunctions.net/update-ddns',
   firebase: {
     apiKey: 'YOUR_FIREBASE_API_KEY',
     authDomain: 'YOUR_PROJECT_ID.firebaseapp.com',

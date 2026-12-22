@@ -34,5 +34,6 @@ Sequencial, começando em `0001`, arquivo `NNNN-titulo-em-kebab-case.md`. Idioma
 | [0009](0009-migracao-de-dados-do-household-unico-existente.md) | Migração de dados do household único existente | Proposto |
 | [0010](0010-rotacao-e-revogacao-de-api-keys-do-client.md) | Rotação e revogação de API keys do client | Proposto |
 | [0011](0011-permissoes-por-household-concedidas-pelo-super-admin.md) | Permissões por household concedidas pelo super-admin | Aceito |
+| [0012](0012-ddns-por-household.md) | DDNS por household | Aceito |
 
 Veja também [`ROADMAP.md`](ROADMAP.md) para o plano de implementação que executa estas decisões.

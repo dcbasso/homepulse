@@ -27,7 +27,9 @@ from google.auth.transport.requests import Request
 from googleapiclient.discovery import build
 
 import api_keys
+import ddns
 from email_template import build_html_email
+from ingest import _extract_api_key, _resolve_household_id
 from ingest import ingest_heartbeat, ingest_speedtest  # noqa: F401 -- re-exported as Cloud Function entry points
 
 # The Cloud Run Python runtime pre-configures the root logger with its own
@@ -133,8 +135,12 @@ ROLE_OWNER = "owner"
 # token and is never gated.
 PERMISSION_EMAIL_ALERTS = "email_alerts"
 
+# PERMISSION_DDNS lets a household own a hostname under the platform owner's
+# domain, kept pointing at its public IP (see `update_ddns`, ADR 0012).
+PERMISSION_DDNS = "ddns"
+
 # Every permission `set_household_permissions` accepts.
-_VALID_PERMISSIONS = {PERMISSION_EMAIL_ALERTS}
+_VALID_PERMISSIONS = {PERMISSION_EMAIL_ALERTS, PERMISSION_DDNS}
 
 # Email of the single platform-wide super-admin, allowed to list every
 # household (see `list_households`). Not a household role — this is
@@ -1507,6 +1513,10 @@ def set_household_permissions(request) -> tuple:
     `firestore.rules` gives members no write access to the household's root
     document, so this super-admin-only function is the single writer.
     Only the keys sent are changed; other permissions are left untouched.
+    Revoking PERMISSION_DDNS also releases the household's hostname (DNS
+    records, reservation and history) so it stops pointing at the
+    household's IP; a DNS provider failure is reported as
+    `"ddns_cleanup": "failed"` without undoing the permission change.
 
     Restricted to `SUPER_ADMIN_EMAIL`, same as `list_households`.
 
@@ -1542,6 +1552,216 @@ def set_household_permissions(request) -> tuple:
         return {"error": "Household not found"}, 404, _CORS_HEADERS
 
     household_ref.update({f"permissions.{name}": value for name, value in changes.items()})
-
     logger.info("Household %s permissions updated to %s by %s", household_id, changes, claims.get("email"))
-    return {"ok": True}, 200, _CORS_HEADERS
+
+    response = {"ok": True}
+    if changes.get(PERMISSION_DDNS) is False:
+        response["ddns_cleanup"] = _release_ddns_best_effort(db, household_id)
+    return response, 200, _CORS_HEADERS
+
+
+def _ddns_provider_or_none(settings: ddns.DdnsSettings) -> ddns.DnsProvider | None:
+    """Builds the configured DNS provider, or None when DDNS is not configured.
+
+    Args:
+        settings: Loaded DDNS settings.
+
+    Returns:
+        The provider, or None if DDNS is disabled or misconfigured.
+    """
+    try:
+        return ddns.build_dns_provider(settings, os.environ.get("GCP_PROJECT_ID", ""))
+    except ddns.DdnsValidationError:
+        return None
+
+
+def _release_ddns_best_effort(db: firestore.Client, household_id: str) -> str:
+    """Releases a household's DDNS hostname, logging instead of raising on provider errors.
+
+    Args:
+        db: Authenticated Firestore client.
+        household_id: Household whose hostname is released.
+
+    Returns:
+        "done" on success, "failed" if the DNS provider rejected the deletion.
+    """
+    provider = _ddns_provider_or_none(ddns.load_settings())
+    try:
+        ddns.release_household_ddns(db, provider, household_id)
+    except ddns.DdnsProviderError as exc:
+        logger.error("Household %s: DDNS cleanup failed: %s", household_id, exc)
+        return "failed"
+    return "done"
+
+
+# CORS headers for update_ddns, which the SPA calls with GET and POST.
+_DDNS_CORS_HEADERS = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+}
+
+DDNS_ACTION_UPDATE = "update"
+DDNS_ACTION_RELEASE = "release"
+
+
+@dataclass(frozen=True)
+class DdnsCaller:
+    """An authenticated caller of `update_ddns`.
+
+    Attributes:
+        household_id: Household the request acts on.
+        source: ddns.SOURCE_CLIENT (ingest API key) or ddns.SOURCE_WEB (Firebase user).
+        can_manage: Whether the caller may rename or release the hostname
+            (owner/admin web users; never the client).
+        is_super_admin: Whether the caller is the platform super-admin,
+            who may use reserved labels.
+    """
+
+    household_id: str
+    source: str
+    can_manage: bool
+    is_super_admin: bool
+
+
+def _authenticate_ddns_caller(db: firestore.Client, request) -> tuple[DdnsCaller | None, tuple | None]:
+    """Authenticates an `update_ddns` request by API key or Firebase ID token.
+
+    The Rust client sends `Authorization: ApiKey <key>` (the household's
+    ingest key, resolved exactly like ingest.py does). The SPA sends
+    `Authorization: Bearer <Firebase ID token>` plus `household_id` (query
+    string on GET, JSON body on POST); its membership is always revalidated.
+
+    Args:
+        db: Authenticated Firestore client.
+        request: HTTP request object.
+
+    Returns:
+        (caller, None) on success, or (None, (body, status)) on failure.
+    """
+    api_key = _extract_api_key(request)
+    if api_key is not None:
+        household_id = _resolve_household_id(db, api_key)
+        if household_id is None:
+            return None, ({"error": "Invalid or revoked API key"}, 401)
+        return DdnsCaller(household_id, ddns.SOURCE_CLIENT, can_manage=False, is_super_admin=False), None
+
+    claims = _verify_firebase_token(request)
+    if claims is None:
+        return None, ({"error": "Unauthorized"}, 401)
+
+    if request.method == "GET":
+        household_id = request.args.get("household_id")
+    else:
+        household_id = (request.get_json(silent=True) or {}).get("household_id")
+    role = _get_member_role(db, household_id, claims.get("sub"), claims.get("email")) if household_id else None
+    if role is None:
+        return None, ({"error": "Forbidden"}, 403)
+
+    is_super_admin = bool(SUPER_ADMIN_EMAIL) and claims.get("email") == SUPER_ADMIN_EMAIL
+    return DdnsCaller(household_id, ddns.SOURCE_WEB, role in _MANAGE_ROLES, is_super_admin), None
+
+
+def _split_caller_ip(raw_ip: str) -> tuple[str | None, str | None]:
+    """Classifies the caller's IP as (ipv4, ipv6).
+
+    Args:
+        raw_ip: IP string as resolved by `_resolve_caller_ip`.
+
+    Returns:
+        (ip, None) for IPv4, (None, ip) for IPv6, (None, None) when empty.
+    """
+    cleaned = (raw_ip or "").strip()
+    if not cleaned:
+        return None, None
+    return (None, cleaned) if ":" in cleaned else (cleaned, None)
+
+
+def _ddns_update(db: firestore.Client, request, caller: DdnsCaller, payload: dict) -> tuple[dict, int]:
+    """Handles `update_ddns`'s "update" action.
+
+    Only owner/admin web users may set `subdomain`; the client only reports
+    IPs. `use_caller_ip: true` takes the IP the request came from, which lets
+    the SPA point the hostname at the device it is open on.
+
+    Args:
+        db: Authenticated Firestore client.
+        request: HTTP request object (for the caller's IP).
+        caller: The authenticated caller.
+        payload: Decoded JSON body.
+
+    Returns:
+        A (body, status) tuple.
+    """
+    subdomain = payload.get("subdomain")
+    if subdomain is not None and not caller.can_manage:
+        return {"error": "Forbidden"}, 403
+
+    ipv4, ipv6 = payload.get("ipv4"), payload.get("ipv6")
+    if payload.get("use_caller_ip") is True and not ipv4 and not ipv6:
+        ipv4, ipv6 = _split_caller_ip(_resolve_caller_ip(request))
+
+    settings = ddns.load_settings()
+    try:
+        provider = ddns.build_dns_provider(settings, os.environ.get("GCP_PROJECT_ID", ""))
+        result = ddns.sync_household_record(
+            db, provider, settings, caller.household_id, subdomain, ipv4, ipv6,
+            source=caller.source, exempt_from_reserved=caller.is_super_admin,
+        )
+    except ddns.DdnsValidationError as exc:
+        return {"error": str(exc)}, 400
+    except ddns.DdnsConflictError as exc:
+        return {"error": str(exc)}, 409
+    except ddns.DdnsProviderError as exc:
+        logger.error("Household %s: DDNS provider error: %s", caller.household_id, exc)
+        return {"error": "DNS provider error"}, 502
+    return result, 200
+
+
+@functions_framework.http
+def update_ddns(request) -> tuple:
+    """Reads or updates a household's DDNS hostname (ADR 0012).
+
+    Requires the household to hold PERMISSION_DDNS. Authenticated either by
+    the household's ingest API key (Rust client) or by a member's Firebase
+    ID token (SPA); see `_authenticate_ddns_caller`.
+
+    - GET: non-sensitive status, also used by the client as its remote
+      configuration (`enabled`, `interval_minutes`, last known IPs).
+    - POST `{"action": "update", "ipv4"?, "ipv6"?, "use_caller_ip"?, "subdomain"?}`:
+      validates and syncs the A/AAAA records, writing only on change.
+    - POST `{"action": "release"}` (owner/admin only): deletes the hostname.
+
+    Args:
+        request: HTTP request object provided by Cloud Functions runtime.
+
+    Returns:
+        A tuple of (response_body, http_status_code, headers).
+    """
+    if request.method == "OPTIONS":
+        return "", 204, _DDNS_CORS_HEADERS
+    if request.method not in ("GET", "POST"):
+        return {"error": "Method not allowed"}, 405, _DDNS_CORS_HEADERS
+
+    db = _get_firestore_client()
+    caller, auth_error = _authenticate_ddns_caller(db, request)
+    if auth_error is not None:
+        return (*auth_error, _DDNS_CORS_HEADERS)
+    if not _household_has_permission(db, caller.household_id, PERMISSION_DDNS):
+        return {"error": "DDNS not permitted"}, 403, _DDNS_CORS_HEADERS
+
+    if request.method == "GET":
+        status = ddns.get_status(db, caller.household_id, ddns.load_settings())
+        return {**status, "can_manage": caller.can_manage}, 200, _DDNS_CORS_HEADERS
+
+    payload = request.get_json(silent=True) or {}
+    action = payload.get("action", DDNS_ACTION_UPDATE)
+    if action == DDNS_ACTION_UPDATE:
+        return (*_ddns_update(db, request, caller, payload), _DDNS_CORS_HEADERS)
+    if action == DDNS_ACTION_RELEASE:
+        if not caller.can_manage:
+            return {"error": "Forbidden"}, 403, _DDNS_CORS_HEADERS
+        if _release_ddns_best_effort(db, caller.household_id) == "failed":
+            return {"error": "DNS provider error"}, 502, _DDNS_CORS_HEADERS
+        return {"ok": True}, 200, _DDNS_CORS_HEADERS
+    return {"error": "Unknown action"}, 400, _DDNS_CORS_HEADERS

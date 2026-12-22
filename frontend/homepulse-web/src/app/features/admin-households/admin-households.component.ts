@@ -10,6 +10,7 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { NavbarComponent } from '../../shared/navbar/navbar.component';
 import { AdminHouseholdsDataService, HouseholdSummary } from './admin-households-data.service';
+import { HouseholdPermissions } from '../../core/models/household.model';
 
 /**
  * Platform-wide admin screen — lets the super-admin (see `superAdminGuard`)
@@ -19,7 +20,7 @@ import { AdminHouseholdsDataService, HouseholdSummary } from './admin-households
  * never shows or grants access to another household's private data
  * (speedtest results, incidents, IPs). There is no "members" concept
  * anymore: one household, one owner. The super-admin also grants
- * per-household permissions here (ADR 0011), e.g. email alerts.
+ * per-household permissions here (ADR 0011/0012): email alerts and DDNS.
  */
 @Component({
   selector: 'app-admin-households',
@@ -101,6 +102,13 @@ import { AdminHouseholdsDataService, HouseholdSummary } from './admin-households
                     (change)="setEmailAlerts(household, $event)"
                   >
                     {{ 'ADMIN_HOUSEHOLDS.PERMISSION_EMAIL_ALERTS' | translate }}
+                  </mat-slide-toggle>
+                  <mat-slide-toggle
+                    [checked]="household.permissions.ddns === true"
+                    [disabled]="updatingPermissionsId() === household.id"
+                    (change)="setDdns(household, $event)"
+                  >
+                    {{ 'ADMIN_HOUSEHOLDS.PERMISSION_DDNS' | translate }}
                   </mat-slide-toggle>
                 </div>
               </div>
@@ -305,13 +313,47 @@ export class AdminHouseholdsComponent {
    * unaffected.
    *
    * @param household - Household row whose toggle changed.
-   * @param change - The toggle's change event, used to flip it back on
-   *   failure (its bound value did not change, so Angular would not).
+   * @param change - The toggle's change event.
    */
   setEmailAlerts(household: HouseholdSummary, change: MatSlideToggleChange): void {
+    this.updatePermissions(household, { email_alerts: change.checked }, change);
+  }
+
+  /**
+   * Grants or revokes a household's DDNS permission (ADR 0012). Revoking
+   * asks for confirmation first, since it also deletes the household's
+   * hostname and DNS records.
+   *
+   * @param household - Household row whose toggle changed.
+   * @param change - The toggle's change event.
+   */
+  setDdns(household: HouseholdSummary, change: MatSlideToggleChange): void {
+    if (
+      !change.checked &&
+      !window.confirm(this.translate.instant('ADMIN_HOUSEHOLDS.CONFIRM_REVOKE_DDNS', { name: household.name }))
+    ) {
+      change.source.checked = true;
+      return;
+    }
+    this.updatePermissions(household, { ddns: change.checked }, change);
+  }
+
+  /**
+   * Sends a permission change. On failure the toggle is flipped back, since
+   * its bound value did not change and Angular would not reset it.
+   *
+   * @param household - Household to update.
+   * @param permissions - Permissions to set.
+   * @param change - The toggle's change event, used to revert it on failure.
+   */
+  private updatePermissions(
+    household: HouseholdSummary,
+    permissions: HouseholdPermissions,
+    change: MatSlideToggleChange,
+  ): void {
     this.updatingPermissionsId.set(household.id);
     this.adminHouseholdsDataService
-      .setHouseholdPermissions(household.id, { email_alerts: change.checked })
+      .setHouseholdPermissions(household.id, permissions)
       .then(() => {
         this.snackBar.open(this.translate.instant('ADMIN_HOUSEHOLDS.PERMISSIONS_UPDATE_SUCCESS'), '', { duration: 3000 });
         this.refresh();

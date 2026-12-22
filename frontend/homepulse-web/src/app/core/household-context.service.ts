@@ -89,6 +89,13 @@ export class HouseholdContextService {
   readonly canUseEmailAlerts = computed(() => this.activeHousehold()?.permissions.email_alerts === true);
 
   /**
+   * True when the active household was granted the DDNS permission by the
+   * platform super-admin (ADR 0012). The backend enforces the same rule;
+   * this only decides whether the DDNS screen is offered.
+   */
+  readonly canUseDdns = computed(() => this.activeHousehold()?.permissions.ddns === true);
+
+  /**
    * Resolves the household memberships for a given Firebase user directly,
    * without going through the reactive {@link households$} stream — used by
    * the login flow to decide whether access is granted before navigating.

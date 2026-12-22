@@ -594,7 +594,7 @@ resource "google_cloud_run_service_iam_member" "set_household_status_invoker" {
 # Cloud Function (Gen 2) — set-household-permissions
 #
 # Called from the platform admin screen to grant/revoke per-household
-# permissions (e.g. email alerts, see ADR 0011). Same access-control model as
+# permissions (email alerts and DDNS, see ADR 0011/0012). Same access-control model as
 # list-households: IAM allows unauthenticated invocation, but the function
 # itself only acts on requests carrying a valid Firebase ID token whose email
 # matches var.super_admin_email.
@@ -624,10 +624,25 @@ resource "google_cloudfunctions2_function" "set_household_permissions" {
     min_instance_count = 0
     max_instance_count = 1
 
-    environment_variables = {
-      GCP_PROJECT_ID     = var.project_id
-      FIRESTORE_DATABASE = var.firestore_database
-      SUPER_ADMIN_EMAIL  = var.super_admin_email
+    # DDNS settings are needed to release a household's hostname when its
+    # `ddns` permission is revoked (see ddns.tf and ADR 0012).
+    environment_variables = merge(
+      {
+        GCP_PROJECT_ID     = var.project_id
+        FIRESTORE_DATABASE = var.firestore_database
+        SUPER_ADMIN_EMAIL  = var.super_admin_email
+      },
+      local.ddns_environment,
+    )
+
+    dynamic "secret_environment_variables" {
+      for_each = local.ddns_cloudflare ? [1] : []
+      content {
+        key        = "CLOUDFLARE_API_TOKEN"
+        project_id = var.project_id
+        secret     = data.google_secret_manager_secret.cloudflare_api_token[0].secret_id
+        version    = "latest"
+      }
     }
 
     service_account_email = var.sa_email
