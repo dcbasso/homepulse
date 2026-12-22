@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { serverTimestamp } from '@angular/fire/firestore';
-import { Observable, firstValueFrom, switchMap, take } from 'rxjs';
+import { Observable, firstValueFrom, of, switchMap, take } from 'rxjs';
 import { FirestoreService } from '../../core/firestore.service';
 import { AuthService } from '../../core/auth.service';
 import { HouseholdContextService } from '../../core/household-context.service';
@@ -32,7 +32,9 @@ export class SettingsDataService {
   getConfig(): Observable<MonitorConfig | undefined> {
     return this.householdContext.activeHouseholdId$.pipe(
       switchMap((householdId) =>
-        this.firestoreService.getDoc<MonitorConfig>(`households/${householdId}/monitor_config/current`),
+        householdId
+          ? this.firestoreService.getDoc<MonitorConfig>(`households/${householdId}/monitor_config/current`)
+          : of(undefined),
       ),
     );
   }

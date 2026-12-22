@@ -45,12 +45,40 @@ service cloud.firestore {
             && request.resource.data.role != resource.data.role;
         }
 
+        function hasVerifiedEmail() {
+          return request.auth != null
+            && request.auth.token.email != null
+            && request.auth.token.email_verified == true;
+        }
+
+        function invitationPath() {
+          return /databases/$(database)/documents/households/$(householdId)/members/$(request.auth.token.email);
+        }
+
+        // Claiming an invitation: only creates the caller's own uid-keyed doc,
+        // and only as an exact copy of the invitation's role and address, so
+        // an invitee can never grant themselves a higher role than the one
+        // an owner/admin (or the invite function) gave them.
+        function isInvitationClaim() {
+          return hasVerifiedEmail()
+            && request.auth.uid == memberId
+            && exists(invitationPath())
+            && request.resource.data.role == get(invitationPath()).data.role
+            && request.resource.data.email == request.auth.token.email
+            && request.resource.data.uid == request.auth.uid;
+        }
+
+        // Removing one's own email-keyed invitation, the second step of the
+        // claim (or simply declining it). Grants nothing.
+        function isOwnInvitationDelete() {
+          return hasVerifiedEmail() && memberId == request.auth.token.email;
+        }
+
         allow read: if isMember();
-        allow write: if (isOwnerOrAdmin() && !isSelfRoleChange())
-          || (request.auth != null
-              && request.auth.uid == memberId
-              && request.auth.token.email != null
-              && exists(/databases/$(database)/documents/households/$(householdId)/members/$(request.auth.token.email)));
+        allow create, update: if (isOwnerOrAdmin() && !isSelfRoleChange()) || isInvitationClaim();
+        // An owner/admin may remove anyone but themselves (same lock-out
+        // reasoning as isSelfRoleChange).
+        allow delete: if (isOwnerOrAdmin() && request.auth.uid != memberId) || isOwnInvitationDelete();
       }
 
       match /heartbeats/{doc} {

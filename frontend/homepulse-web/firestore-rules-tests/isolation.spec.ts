@@ -244,13 +244,85 @@ describe('membership write authorization', () => {
       });
     });
 
-    const invitee = testEnv.authenticatedContext(INVITEE_UID, { email: INVITEE_EMAIL });
+    const invitee = testEnv.authenticatedContext(INVITEE_UID, { email: INVITEE_EMAIL, email_verified: true });
     await assertSucceeds(
       invitee
         .firestore()
         .doc(`households/${NEW_HOUSE}/members/${INVITEE_UID}`)
         .set({ uid: INVITEE_UID, email: INVITEE_EMAIL, role: 'owner' }),
     );
+  });
+});
+
+describe('invitation claims', () => {
+  const INVITEE_UID = 'invitee-uid';
+  const INVITEE_EMAIL = 'invitee@example.com';
+
+  /** Seeds house A plus an email-keyed `member` invitation for the invitee. */
+  async function seedMemberInvitation(): Promise<void> {
+    await seedHouseholds();
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await context.firestore().doc(`households/${HOUSE_A}/members/${INVITEE_EMAIL}`).set({
+        uid: '',
+        email: INVITEE_EMAIL,
+        role: 'member',
+      });
+    });
+  }
+
+  /** Returns the invitee's Firestore client, with a verified email unless told otherwise. */
+  function inviteeDb(emailVerified = true) {
+    return testEnv
+      .authenticatedContext(INVITEE_UID, { email: INVITEE_EMAIL, email_verified: emailVerified })
+      .firestore();
+  }
+
+  it('lets a member invitee claim the invitation with its own role and then remove it', async () => {
+    await seedMemberInvitation();
+    const db = inviteeDb();
+    await assertSucceeds(
+      db.doc(`households/${HOUSE_A}/members/${INVITEE_UID}`).set({ uid: INVITEE_UID, email: INVITEE_EMAIL, role: 'member' }),
+    );
+    await assertSucceeds(db.doc(`households/${HOUSE_A}/members/${INVITEE_EMAIL}`).delete());
+  });
+
+  it.each(['owner', 'admin'])('blocks a member invitee from claiming the invitation as %s', async (role) => {
+    await seedMemberInvitation();
+    await assertFails(
+      inviteeDb().doc(`households/${HOUSE_A}/members/${INVITEE_UID}`).set({ uid: INVITEE_UID, email: INVITEE_EMAIL, role }),
+    );
+  });
+
+  it('blocks a claim with an unverified email', async () => {
+    await seedMemberInvitation();
+    await assertFails(
+      inviteeDb(false)
+        .doc(`households/${HOUSE_A}/members/${INVITEE_UID}`)
+        .set({ uid: INVITEE_UID, email: INVITEE_EMAIL, role: 'member' }),
+    );
+  });
+
+  it('blocks a claimed member from promoting themselves while the invitation still exists', async () => {
+    await seedMemberInvitation();
+    const db = inviteeDb();
+    await assertSucceeds(
+      db.doc(`households/${HOUSE_A}/members/${INVITEE_UID}`).set({ uid: INVITEE_UID, email: INVITEE_EMAIL, role: 'member' }),
+    );
+    await assertFails(db.doc(`households/${HOUSE_A}/members/${INVITEE_UID}`).update({ role: 'owner' }));
+  });
+
+  it('blocks deleting someone else\'s invitation', async () => {
+    await seedMemberInvitation();
+    const stranger = testEnv
+      .authenticatedContext('stranger-uid', { email: 'stranger@example.com', email_verified: true })
+      .firestore();
+    await assertFails(stranger.doc(`households/${HOUSE_A}/members/${INVITEE_EMAIL}`).delete());
+  });
+
+  it('blocks an owner from deleting their own member doc', async () => {
+    await seedHouseholds();
+    const userA = testEnv.authenticatedContext(USER_A, { email: 'user-a@example.com' });
+    await assertFails(userA.firestore().doc(`households/${HOUSE_A}/members/${USER_A}`).delete());
   });
 });
 

@@ -1,5 +1,5 @@
 import { Injectable, inject } from '@angular/core';
-import { Observable, switchMap } from 'rxjs';
+import { Observable, of, switchMap } from 'rxjs';
 import { Timestamp, orderBy, where } from '@angular/fire/firestore';
 import { FirestoreService } from '../../core/firestore.service';
 import { HouseholdContextService } from '../../core/household-context.service';
@@ -24,12 +24,14 @@ export class IncidentsDataService {
   getIncidents(start: Date, end: Date): Observable<Incident[]> {
     return this.householdContext.activeHouseholdId$.pipe(
       switchMap((householdId) =>
-        this.firestoreService.getCollection<Incident>(
-          `households/${householdId}/incidents`,
-          where('started_at', '>=', Timestamp.fromDate(start)),
-          where('started_at', '<=', Timestamp.fromDate(end)),
-          orderBy('started_at', 'desc'),
-        ),
+        householdId
+          ? this.firestoreService.getCollection<Incident>(
+              `households/${householdId}/incidents`,
+              where('started_at', '>=', Timestamp.fromDate(start)),
+              where('started_at', '<=', Timestamp.fromDate(end)),
+              orderBy('started_at', 'desc'),
+            )
+          : of([]),
       ),
     );
   }

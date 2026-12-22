@@ -143,7 +143,11 @@ async fn run_speedtest_loop(cfg: Config) {
 /// Returns an error if the speedtest binary fails or the Ingest API call fails.
 async fn run_speedtest_once(cfg: &Config) -> Result<()> {
     info!("Running speedtest...");
-    let mut result = speedtest::run(&cfg.speedtest)?;
+    // `speedtest::run` blocks the calling thread until Ookla exits (or times
+    // out). Running it on the blocking pool keeps the heartbeat and DDNS
+    // loops, which share this task via `tokio::join!`, ticking meanwhile.
+    let speedtest_cfg = cfg.speedtest.clone();
+    let mut result = tokio::task::spawn_blocking(move || speedtest::run(&speedtest_cfg)).await??;
 
     let (external_ip_v4, external_ip_v6) = resolve_external_ips(&cfg.speedtest.whoami_url).await;
     result.external_ip_v4 = external_ip_v4;
