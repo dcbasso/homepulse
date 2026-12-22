@@ -85,6 +85,11 @@ impl DdnsState {
                 self.interval_minutes = interval;
             }
         }
+        if !self.has_hostname {
+            self.last_synced_v4 = None;
+            self.last_synced_v6 = None;
+            return;
+        }
         if remote.ipv4.is_some() {
             self.last_synced_v4 = remote.ipv4.clone();
         }
@@ -376,5 +381,21 @@ mod tests {
         assert!(!state.remote_enabled);
         state.apply_remote(&remote("home.example.com", None, None));
         assert!(state.remote_enabled);
+    }
+
+    #[test]
+    fn clears_cached_ips_when_hostname_is_released() {
+        let mut state = DdnsState::new(30);
+        state.apply_remote(&remote(
+            "home.example.com",
+            Some("203.0.113.1"),
+            Some("2001:db8::1"),
+        ));
+        state.apply_remote(&remote("", None, None));
+
+        assert!(!state.has_hostname);
+        assert_eq!(state.last_synced_v4, None);
+        assert_eq!(state.last_synced_v6, None);
+        assert!(state.has_ip_changed(Some("203.0.113.1"), None));
     }
 }

@@ -311,3 +311,26 @@ def test_revoking_permission_releases_hostname(endpoint):
     assert body["ddns_cleanup"] == "done"
     assert provider.records == {}
     assert "ddns_subdomains/myhome" not in db.store
+
+
+def test_rename_failure_keeps_old_record_and_rolls_back_new_reservation(endpoint, monkeypatch):
+    db, provider, _ = endpoint
+    _, status, _ = main.update_ddns(FakeRequest(body={"household_id": "h1", "subdomain": "oldhome", "ipv4": "203.0.113.1"}))
+    assert status == 200
+
+    monkeypatch.setattr(main.ddns, "build_dns_provider", lambda settings, project: FailingDnsProvider())
+    body, status, _ = main.update_ddns(FakeRequest(body={"household_id": "h1", "subdomain": "newhome", "ipv4": "203.0.113.2"}))
+
+    assert (body, status) == ({"error": "DNS provider error"}, 502)
+    assert provider.records[("oldhome.example.com", "A")] == "203.0.113.1"
+    assert "ddns_subdomains/oldhome" in db.store
+    assert "ddns_subdomains/newhome" not in db.store
+    assert db.store["households/h1/ddns/current"]["subdomain"] == "oldhome"
+
+
+@pytest.mark.usefixtures("endpoint")
+def test_non_object_json_body_does_not_crash():
+    body, status, _ = main.update_ddns(FakeRequest(body=["not", "an", "object"]))
+    assert status == 403
+    assert "error" in body
+

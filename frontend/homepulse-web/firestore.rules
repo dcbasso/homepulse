@@ -75,7 +75,8 @@ service cloud.firestore {
         }
 
         allow read: if isMember();
-        allow create, update: if (isOwnerOrAdmin() && !isSelfRoleChange()) || isInvitationClaim();
+        allow create: if (isOwnerOrAdmin() && !isSelfRoleChange()) || isInvitationClaim();
+        allow update: if isOwnerOrAdmin() && !isSelfRoleChange();
         // An owner/admin may remove anyone but themselves (same lock-out
         // reasoning as isSelfRoleChange).
         allow delete: if (isOwnerOrAdmin() && request.auth.uid != memberId) || isOwnInvitationDelete();

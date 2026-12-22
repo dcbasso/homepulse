@@ -626,14 +626,23 @@ def sync_household_record(
         raise DdnsValidationError("At least one valid IPv4 or IPv6 address is required.")
 
     renamed = bool(old_subdomain) and old_subdomain != target_subdomain
+    claimed = False
     if target_subdomain != old_subdomain:
         _claim_subdomain(db, target_subdomain, household_id)
+        claimed = True
+
+    try:
+        updated_v4 = _sync_record_type(provider, target_fqdn, RECORD_TYPE_IPV4, effective_v4, settings.ttl)
+        updated_v6 = _sync_record_type(provider, target_fqdn, RECORD_TYPE_IPV6, effective_v6, settings.ttl)
+    except DdnsProviderError:
+        if claimed:
+            _subdomain_ref(db, target_subdomain).delete()
+        raise
+
     if renamed:
         _delete_hostname(provider, old_fqdn)
         _subdomain_ref(db, old_subdomain).delete()
 
-    updated_v4 = _sync_record_type(provider, target_fqdn, RECORD_TYPE_IPV4, effective_v4, settings.ttl)
-    updated_v6 = _sync_record_type(provider, target_fqdn, RECORD_TYPE_IPV6, effective_v6, settings.ttl)
     changed = renamed or updated_v4 or updated_v6 or not snapshot.exists
     status = STATUS_UPDATED if changed else STATUS_UNCHANGED
     now = datetime.now(timezone.utc)

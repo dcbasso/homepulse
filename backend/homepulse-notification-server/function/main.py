@@ -1487,6 +1487,20 @@ def set_household_status(request) -> tuple:
     return {"ok": True}, 200, _CORS_HEADERS
 
 
+def _json_object_body(request) -> dict:
+    """Decodes the request JSON body as a dict, returning {} for invalid or non-object bodies.
+
+    Args:
+        request: HTTP request object provided by the Cloud Functions runtime.
+
+    Returns:
+        The decoded JSON object, or an empty dict if the body is missing,
+        malformed, or not a JSON object (e.g. a JSON array).
+    """
+    raw = request.get_json(silent=True)
+    return raw if isinstance(raw, dict) else {}
+
+
 def _parse_permission_changes(raw: object) -> dict[str, bool] | None:
     """Validates the `permissions` object sent to `set_household_permissions`.
 
@@ -1539,7 +1553,7 @@ def set_household_permissions(request) -> tuple:
     if not SUPER_ADMIN_EMAIL or claims.get("email") != SUPER_ADMIN_EMAIL:
         return {"error": "Forbidden"}, 403, _CORS_HEADERS
 
-    payload = request.get_json(silent=True) or {}
+    payload = _json_object_body(request)
     household_id = payload.get("household_id")
     changes = _parse_permission_changes(payload.get("permissions"))
 
@@ -1653,7 +1667,7 @@ def _authenticate_ddns_caller(db: firestore.Client, request) -> tuple[DdnsCaller
     if request.method == "GET":
         household_id = request.args.get("household_id")
     else:
-        household_id = (request.get_json(silent=True) or {}).get("household_id")
+        household_id = _json_object_body(request).get("household_id")
     role = _get_member_role(db, household_id, claims.get("sub"), claims.get("email")) if household_id else None
     if role is None:
         return None, ({"error": "Forbidden"}, 403)
@@ -1754,7 +1768,7 @@ def update_ddns(request) -> tuple:
         status = ddns.get_status(db, caller.household_id, ddns.load_settings())
         return {**status, "can_manage": caller.can_manage}, 200, _DDNS_CORS_HEADERS
 
-    payload = request.get_json(silent=True) or {}
+    payload = _json_object_body(request)
     action = payload.get("action", DDNS_ACTION_UPDATE)
     if action == DDNS_ACTION_UPDATE:
         return (*_ddns_update(db, request, caller, payload), _DDNS_CORS_HEADERS)
